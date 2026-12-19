@@ -38,7 +38,7 @@ GALLERY_FILE = DATA / "gallery.json"
 CHARACTERS_FILE = DATA / "characters.json"
 KNOWLEDGE = DATA / "knowledge"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.0"
+VERSION = "0.20.1"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once the studio goes online.
@@ -3393,7 +3393,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json({"updated": updated, "backup": backup,
                             "version": incoming_update_version(blob),
-                            "message": "Update installed. Press the Update UI / restart dashboard button (right under the Update button) and the page will reload itself — or close this dashboard black window, run start_prototype.bat again, then refresh the page. Your gallery and settings were preserved."})
+                            "message": "Update installed. Press the Update UI / restart dashboard button (directly above the Update button) and the page will reload itself — or close this dashboard black window, run start_prototype.bat again, then refresh the page. Your gallery and settings were preserved."})
             return
         if path in ("/api/update/check", "/api/update/settings",
                     "/api/update/install-latest"):

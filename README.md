@@ -651,3 +651,14 @@ update onward, since v0.19.8's updater predates it).
   `docs/design-overview.md`) — not built yet.
 - Install: Admin → Update → choose `omnius-studio-v0.20.0.zip` →
   Update UI. Proof: badge **v0.20.0**.
+
+## v0.20.1 — Admin reorder (2026-12-19)
+
+- Admin left panel: user search stays at the top; the Image engine
+  section (settings, Test connection, Launch/Stop/Restart) and the
+  Update UI / restart dashboard section now sit directly **above**
+  the Update button. GitHub updates, remote balance tracker, Usage
+  & rates, and keeper folder follow below. No controls changed.
+- Install: Admin → Update → choose `omnius-studio-v0.20.1.zip` →
+  Update UI (now directly above the Update button). Proof: badge
+  **v0.20.1**.

@@ -16,7 +16,7 @@ Omnius character system).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.0**
+> **Version described: 0.20.1**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-studio-v<version>.zip` (renamed from
 > `local-photoreal-prototype-v<version>.zip` at v0.19.5, now that the
@@ -508,13 +508,16 @@ The control room, kept out of the way of creating:
 - **User search** at the top left; the right side is a clear account
   screen — results, then the **account detail view** when you click
   one (see Owners, above).
-- **Prototype update** (zip picker) and **Update UI / restart
-  dashboard** near the top — never pages down.
-- **Image engine:** Local/Remote toggle, remote address + hourly rate
-  + Test connection + cost ticker + remote balance tracker, and Launch/Stop/Restart for the
-  local engine, with live status including whether the identity and
+- **Image engine** first, right under user search: Local/Remote
+  toggle, remote address + hourly rate + Save engine settings + Test
+  connection + cost ticker, and Launch/Stop/Restart for the local
+  engine, with live status including whether the identity and
   detailer add-ons are ready. Stopping the engine interrupts any
   generation in progress; the dashboard itself stays open.
+- **Update UI / restart dashboard** directly below the engine
+  controls, then the **Prototype update** button (zip picker) right
+  under it — never pages down. Below those: **GitHub updates**, the
+  **remote balance tracker**, and **Usage & rates**.
 - **Keeper folder** setting.
 - **Version** and the SFW switch with its PIN note.
 
@@ -576,6 +579,20 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.1 — 2026-12-19
+- **What/how:** Admin left-panel reorder. The Image engine section
+  (Local/Remote settings, Save engine settings, Test connection,
+  engine status, Launch/Stop/Restart) and the Update UI / restart
+  dashboard section now sit directly **above** the Update button,
+  with user search still at the very top and GitHub updates, the
+  remote balance tracker, Usage & rates, and the keeper folder
+  below the Update button. No controls changed — same buttons, same
+  behavior, new order; helper text and the update-installed message
+  now point at Update UI directly above Update.
+- **Why:** Chris asked for the engine controls and dashboard restart
+  to be grouped right above the Update button, where the
+  install-then-restart flow happens.
 
 ### v0.20.0 — 2026-12-19
 - **What/how:** First official public release prep. The

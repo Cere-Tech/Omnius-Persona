@@ -309,24 +309,7 @@
     <div class="section" id="section-admin">
       <div id="searchSlot-admin"></div>
       <h2>Admin</h2>
-      <p class="mut">User lookup at the top — results and account details open on the right. Engine, update, and keeper controls below.</p>
-      <label>Prototype update</label>
-      <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
-      <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
-      <p class="mut">Pick an update zip here; gallery, characters, knowledge files, config, and PIN are preserved. Then press Update UI / restart dashboard right below and check the version badge.</p>
-      <label>Update UI / restart dashboard</label>
-      <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
-      <p class="mut">Use this right after installing an update: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
-      <label>GitHub updates</label>
-      <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/omnius-studio" autocomplete="off" spellcheck="false" style="flex:1">
-      <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
-      <div class="row" style="margin-top:6px">
-        <button class="secondary" id="updateCheckBtn">Check for updates</button>
-        <button id="updateInstallBtn" style="display:none">Download &amp; install update</button>
-      </div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
-      <div class="spec" id="updateStatus">Not checked yet this session.</div>
-      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle, then ask you to restart the dashboard.</p>
+      <p class="mut">User lookup at the top — results and account details open on the right. Engine controls first, then Update UI and the Update button, with GitHub updates, balance/usage, and keeper controls below.</p>
     <label>Image engine (ComfyUI)</label>
     <div class="row" style="margin-bottom:8px">
       <button class="secondary" id="engineModeLocal">Local (this laptop)</button>
@@ -341,6 +324,36 @@
       <div class="spec" id="remoteCostTicker">Remote session not started.</div>
       <p class="mut">The ticker starts when you switch to Remote and estimates cost from your hourly rate. It is a reminder only — it does <b>not</b> stop the rented box or stop billing. Idle auto-stop is planned, not built yet: stop the box at the provider when you finish.</p>
     </div>
+    <div class="row" style="margin:8px 0">
+      <button class="secondary" id="engineModeSave">Save engine settings</button>
+      <button class="secondary" id="engineTest">Test connection</button>
+    </div>
+    <div class="spec" id="engineModeResult">Local engine: generation uses this laptop's ComfyUI at 127.0.0.1:8188.</div>
+    <div class="spec" id="engineStatus" style="margin-top:8px">Checking engine…</div>
+    <div class="row" style="margin-top:8px">
+      <button class="secondary" id="engineLaunch">Launch engine</button>
+      <button class="secondary" id="engineStop">Stop engine</button>
+      <button class="secondary" id="engineRestart">Restart engine</button>
+    </div>
+    <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> lives right below these engine controls, directly above the Update button.</p>
+    <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
+      <label>Update UI / restart dashboard</label>
+      <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
+      <p class="mut">Use this right after installing an update: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
+      <label>Prototype update</label>
+      <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
+      <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
+      <p class="mut">Pick an update zip here; gallery, characters, knowledge files, config, and PIN are preserved. Then press Update UI / restart dashboard right above and check the version badge.</p>
+      <label>GitHub updates</label>
+      <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/omnius-studio" autocomplete="off" spellcheck="false" style="flex:1">
+      <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
+      <div class="row" style="margin-top:6px">
+        <button class="secondary" id="updateCheckBtn">Check for updates</button>
+        <button id="updateInstallBtn" style="display:none">Download &amp; install update</button>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
+      <div class="spec" id="updateStatus">Not checked yet this session.</div>
+      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle, then ask you to restart the dashboard.</p>
     <label>Remote balance tracker (estimate)</label>
     <div class="row">
       <input id="remoteBalanceInput" type="number" min="0" step="0.01" placeholder="Current balance $, e.g. 25" style="flex:1">
@@ -364,19 +377,6 @@
       <button class="secondary" id="usageLogBtn" style="flex:0 0 auto">Log usage</button>
     </div>
     <p class="mut">Blank rate = use the engine hourly rate above. Image jobs (generate, refine, detail, upscale, edit region, blend, Continuous) bank automatically as Image generation while Remote is on; remote time outside a job banks as Other / idle, so every remote minute is counted once. Video, chat, voice, 3D, and custom work can be logged by hand until those features bank their own time. Past costs keep the rate they were banked at — changing a rate never reprices history.</p>
-    <div class="row" style="margin:8px 0">
-      <button class="secondary" id="engineModeSave">Save engine settings</button>
-      <button class="secondary" id="engineTest">Test connection</button>
-    </div>
-    <div class="spec" id="engineModeResult">Local engine: generation uses this laptop's ComfyUI at 127.0.0.1:8188.</div>
-    <div class="spec" id="engineStatus" style="margin-top:8px">Checking engine…</div>
-    <div class="row" style="margin-top:8px">
-      <button class="secondary" id="engineLaunch">Launch engine</button>
-      <button class="secondary" id="engineStop">Stop engine</button>
-      <button class="secondary" id="engineRestart">Restart engine</button>
-    </div>
-    <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> now lives right under the Update button above.</p>
-    <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
       <label>Keeper folder (on this computer)</label>
       <div class="row"><input id="keeperFolder" type="text" placeholder="e.g. C:\Users\You\Documents\CharacterKeepers" autocomplete="off" spellcheck="false" style="flex:1">
       <button class="secondary" id="keeperSave" style="flex:0 0 auto">Save keeper folder</button></div>
@@ -504,7 +504,7 @@ let remoteBalance = null; // last balance payload from server + fetchedAt, for l
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.0";
+const PAGE_VERSION = "0.20.1";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -1719,8 +1719,8 @@ async function refreshEngine(){
     $("engineStop").disabled = remote || e.status==="stopped";
     $("engineRestart").disabled = remote || e.status==="starting";
     $("engineLocalNote").textContent = remote
-      ? "Remote is selected, so Launch/Stop/Restart for this laptop's engine are disabled — the remote box is started/stopped at the provider. Update UI / restart dashboard (under the Update button) still works and does not touch the remote box."
-      : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard lives right under the Update button above.";
+      ? "Remote is selected, so Launch/Stop/Restart for this laptop's engine are disabled — the remote box is started/stopped at the provider. Update UI / restart dashboard (directly above the Update button) still works and does not touch the remote box."
+      : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard lives right below these engine controls, directly above the Update button.";
     return e;
   }catch(err){
     $("engineStatus").textContent="Engine status unavailable: "+err.message+" — the studio still works; check the engine in Admin when you want to generate.";
