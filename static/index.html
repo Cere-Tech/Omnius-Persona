@@ -1,0 +1,2144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omnius Studio</title>
+<style>
+  :root{color-scheme:dark;--bg:#14161c;--card:#1d2029;--line:#303544;--txt:#eef0f6;--mut:#9aa3b8;--acc:#8b7cf6;--sfw:#3fae7a}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+  header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+  h1{font-size:18px;margin:0} .mut{color:var(--mut);font-size:13px}
+  button{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:650;cursor:pointer}
+  button.secondary{background:#2a2e3c} button:disabled{opacity:.5;cursor:wait}
+  #modeBtn.sfw{background:var(--sfw)}
+  main{display:grid;grid-template-columns:400px 1fr;gap:16px;padding:16px;max-width:1400px;margin:auto}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  label{display:block;font-size:13px;color:var(--mut);margin:12px 0 5px}
+  input,select,textarea{width:100%;background:#12141a;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:9px}
+  textarea{min-height:96px;resize:vertical}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  .spec{font-size:13px;line-height:1.55;background:#12141a;border:1px solid var(--line);border-radius:9px;padding:10px;white-space:pre-wrap}
+  #gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  figure{margin:0;background:#12141a;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  figure img{width:100%;display:block;object-fit:cover}
+  figcaption{font-size:12px;color:var(--mut);padding:8px;line-height:1.45}.refBox{display:flex;gap:10px;align-items:center;background:#12141a;border:1px solid var(--line);border-radius:9px;padding:10px}.refBox img{width:54px;height:76px;object-fit:cover;border-radius:7px}.galleryBtns{display:flex;gap:6px;padding:0 8px 8px}.galleryBtns button{flex:1;padding:7px 6px;font-size:12px}figure.selected{outline:2px solid var(--acc)}figure{position:relative}.favBtn{position:absolute;top:6px;right:6px;z-index:2;background:rgba(0,0,0,.55);border:none;border-radius:50%;width:34px;height:34px;font-size:18px;line-height:1;color:#fff;cursor:pointer;padding:0}.favBtn.on{color:#ffd34d}#gallery img{cursor:zoom-in}#lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px}#lightbox.open{display:flex}#lightbox img{max-width:96vw;max-height:84vh;object-fit:contain}#lightbox .lbBar{display:flex;gap:10px;align-items:center;color:#eee;font-size:14px}#lightbox button{background:#22262f;color:#eee;border:1px solid #3a4050;border-radius:8px;padding:8px 14px;cursor:pointer}
+  #status{margin-top:12px;font-size:14px;line-height:1.5}
+  #progressGallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:12px}
+  .placeholder{aspect-ratio:832/1216;background:linear-gradient(160deg,#20242f,#171a22);border:1px dashed var(--line);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:18px;text-align:center}
+  .placeholder.done{border-style:solid;border-color:var(--sfw)} .placeholder.error{border-style:solid;border-color:#c0504d}
+  .spinner{width:42px;height:42px;border-radius:50%;border:4px solid #343a4d;border-top-color:var(--acc);animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .barWrap{width:100%;height:10px;background:#12141a;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .bar{height:100%;width:0%;background:var(--acc);transition:width .4s ease}
+  .placeholder .big{font-size:22px;font-weight:700}
+  .charList{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;margin-top:8px}.charCard{background:#12141a;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}.charCard.loaded{outline:2px solid var(--acc)}.charCard img{width:100%;height:96px;object-fit:cover;border-radius:7px;display:block}.charCard .noPortrait{height:96px;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px;background:#1a1d27;border-radius:7px;padding:6px}.charCard .charName{font-size:13px;font-weight:650;margin:6px 0 2px;word-break:break-word}.charCard button{padding:6px 8px;font-size:12px;margin-top:4px}.loadedBanner{background:#232838;border:1px solid var(--acc);border-radius:9px;padding:9px 11px;font-size:14px;margin-top:10px}.presetGrid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#2a2e3c;font-size:12px}.versionBadge{display:inline-flex;align-items:center;gap:4px;padding:2px 4px;color:var(--mut);font-size:13px;font-weight:650;white-space:nowrap;background:none;border:none}.versionBadge.updateAvailable{color:var(--txt);cursor:pointer}.updateAlert{display:none;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#f5c518;color:#111;font-size:12px;font-weight:900;line-height:1}
+  .topNav{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px 0;max-width:1400px;margin:auto}
+  .topNav button{background:#2a2e3c;padding:11px 20px;font-size:15px;border-radius:12px 12px 0 0}
+  .topNav button.active{background:var(--acc);outline:2px solid var(--acc)}
+  .section{display:none}.section.active{display:block}
+  .section h2{margin:2px 0 4px;font-size:17px}
+  #statusBar{max-width:1400px;margin:auto;padding:8px 18px 0}
+  #status{margin-top:0}
+  .ratingBtn{position:absolute;top:6px;right:6px;z-index:2;border:none;border-radius:999px;padding:6px 10px;font-size:11px;font-weight:800;letter-spacing:.4px;cursor:pointer;color:#fff}
+  .ratingBtn.sfw{background:rgba(63,174,122,.92)} .ratingBtn.nsfw{background:rgba(192,80,77,.92)}
+  .favBtn{left:6px;right:auto}
+  .subTabs{display:none;gap:8px;margin-bottom:8px}.subTabs.show{display:flex}.subTabs button{flex:1}
+  .editSubTabs{display:flex;gap:8px;margin:10px 0}.editSubTabs button{flex:1}
+  .charGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  .charGrid .charCard{text-align:left;padding:12px}.charGrid .charCard img{height:230px}
+  .charGrid .charCard .noPortrait{height:230px;font-size:14px}
+  .charGrid .charName{font-size:16px}.charGrid .charCard button{padding:8px 6px;font-size:12px}
+  .charCard.selected{outline:3px solid var(--acc)} .charCard{cursor:pointer}
+  .charCard .loadCharBtn{width:100%;padding:10px 6px;font-size:14px;font-weight:700;margin-top:8px}
+  .charCard .loadCharBtn:disabled{opacity:.75;cursor:default}
+  .selBox{position:absolute;top:46px;left:6px;z-index:2;background:rgba(0,0,0,.6);border-radius:8px;padding:5px 7px;display:flex;align-items:center;cursor:pointer}
+  .selBox input{width:18px;height:18px;margin:0;cursor:pointer}
+  figure.multiSelected{outline:3px solid var(--sfw)}
+  .assignBar{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:8px}
+  .assignBar select{width:auto;flex:1;min-width:160px}
+  .adminResult{display:flex;gap:10px;align-items:center;background:#12141a;border:1px solid var(--line);border-radius:9px;padding:8px;margin-top:6px}
+  .adminResult img{width:44px;height:58px;object-fit:cover;border-radius:6px}
+  #inpaintEditor{position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:60;display:none;align-items:center;justify-content:center;padding:16px}
+  #inpaintEditor.open{display:flex}
+  .inpaintPanel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;max-width:860px;width:100%;max-height:96vh;overflow:auto}
+  .inpaintPanel h2{margin:0 0 6px;font-size:17px}
+  #inpaintWrap{position:relative;margin:10px auto;width:fit-content;max-width:100%}
+  #inpaintImg{display:block;max-width:100%;max-height:56vh;border-radius:10px}
+  #inpaintCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;border-radius:10px}
+  .inpaintControls{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+  @media(max-width:640px){.inpaintControls{grid-template-columns:1fr}}
+  .inpaintControls input[type=range]{padding:0}
+  .inpaintBtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .inpaintBtns button{flex:1;min-width:120px}
+  #inpaintStatus{margin-top:10px;font-size:14px;line-height:1.5}
+  .userSearchBox{background:#12141a;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+  .userSearchBox label{margin-top:0}
+  .versionFooter{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);color:var(--mut);font-size:12px}
+  .uploadCharCard{border:2px dashed var(--acc)!important;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:300px;text-align:center;gap:8px}
+  .uploadCharCard .bigPlus{font-size:54px;line-height:1;color:var(--acc);font-weight:300}
+  .accountCard{background:#12141a;border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0;cursor:pointer}
+  .accountCard:hover{outline:2px solid var(--acc)}
+  .searchResultsPanel{margin-bottom:14px}
+  .detailGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .detailBox{background:#12141a;border:1px solid var(--line);border-radius:10px;padding:12px}
+  .recentThumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+  .recentThumbs img{width:100%;height:140px;object-fit:cover;border-radius:8px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="title">Omnius Studio</h1><div class="mut" id="subtitle">Local photoreal prototype · Alt+S or ` switches SFW</div></div>
+  <div class="row" style="flex:0 0 auto;align-items:center"><span class="mut" id="engineMini" title="Image engine state">Engine: checking…</span><button class="versionBadge" id="versionBadge" title="Omnius Studio version"><span id="versionBadgeText">v…</span><span class="updateAlert" id="updateAlert" aria-hidden="true">&lt;!&gt;</span></button><button class="secondary" id="engineToggleBtn" title="Image engine: Local (this laptop). Click to switch to Remote (rented box)." aria-pressed="false">Local Enabled</button><button id="modeBtn">Switch to SFW</button></div>
+</header>
+<nav class="topNav" aria-label="Studio sections">
+  <button id="nav-characters" onclick="setSection('characters')">Characters</button>
+  <button id="nav-generate" onclick="setSection('generate')">Generate</button>
+  <button id="nav-edit" onclick="setSection('edit')">Edit</button>
+  <button id="nav-upload" onclick="setSection('upload')">Upload</button>
+  <button id="nav-admin" onclick="setSection('admin')">Admin</button>
+</nav>
+<div id="statusBar"><div id="status" class="mut">Loading studio…</div>
+<div id="versionBanner" style="display:none;margin-top:8px;background:#4a2c2c;border:1px solid #c0504d;border-radius:9px;padding:10px 12px;font-size:14px;line-height:1.5"></div></div>
+<main>
+  <section class="card">
+    <div class="section" id="section-characters">
+      <div id="searchSlot-characters">    <div class="userSearchBox" id="userSearchBox">
+      <label>Search by owner username / user ID</label>
+      <div class="row"><input id="adminUserSearch" type="search" placeholder="Search username / user ID — try \u201cadmin\u201d">
+      <button class="secondary" id="adminSearchBtn" style="flex:0 0 auto">Search</button></div>
+      <p class="mut" id="userSearchHint">Every character and image carries an owner. Single-user for now, so everything is owned by <b>admin</b>. Results appear on the right with character/image links. SFW mode filters image results.</p>
+      <div id="userSearchSummary" class="mut"></div>
+    </div>
+</div>
+      <h2>Characters</h2>
+      <p class="mut">Your saved characters are on the right — select one to interact with her, jump to Edit for quick changes, export her portable bundle, or delete her. Create a new character or upload a whole character package here on the left.</p>
+    <div id="selectedActions" style="display:none;background:#232838;border:1px solid var(--acc);border-radius:9px;padding:10px 11px;margin-top:10px">
+      <div id="selectedActionsTitle" style="font-weight:650;margin-bottom:8px">Selected character</div>
+      <div class="row"><button id="selectedEditBtn">Edit</button><button id="selectedGenerateBtn">Generate assets</button></div>
+      <div class="row" style="margin-top:6px"><button class="secondary" id="selectedImagesBtn">View her images</button><button class="secondary" id="selectedExportBtn">Export</button><button class="secondary" id="selectedDeleteBtn">Delete</button></div>
+    </div>
+    <div class="loadedBanner" id="loadedBanner">No saved character loaded — you're editing a fresh character.</div>
+    <label>Create new character</label>
+    <div class="row">
+      <div><label>Character name</label><input id="nameC" value="Mara"></div>
+      <div><label>Age appearance (21+)</label><input id="ageC" type="number" min="21" max="70" value="34"></div>
+    </div>
+    <label>Personality / traits</label>
+    <textarea id="personality" style="min-height:64px" placeholder="e.g. dry wit, warm but guarded, loves rain and old films…"></textarea>
+    <label>Backstory / lore</label>
+    <textarea id="backstory" style="min-height:64px" placeholder="Where she's from, her life, shared history… (feeds chat later)"></textarea>
+    <div class="row">
+      <div><label>Likes</label><input id="likes" placeholder="optional"></div>
+      <div><label>Dislikes</label><input id="dislikes" placeholder="optional"></div>
+    </div>
+      <div class="row" style="margin-top:10px">
+        <button class="secondary" id="charNew">New character</button>
+        <button class="secondary" id="charSaveNew">Save as new character</button>
+      </div>
+    <p class="mut">Saving keeps name, age, presets, face spec, personality, backstory, default portrait, and identity reference together — stored on this computer, preserved across updates. Her look (presets, face spec) is set in <b>Generate</b>; generate a keeper there, then “Set as character portrait” in the gallery makes it her portrait + identity reference.</p>
+    <label>Upload character package</label>
+      <div class="row">
+        <button class="secondary" id="charImportBtn" title="Upload a portable .character.zip bundle as a new character">Upload character</button>
+        <input type="file" id="charImportFile" accept=".zip,application/zip" hidden>
+      </div>
+    <p class="mut">Upload a portable .character.zip bundle (details, portrait, reference, knowledge files) as a NEW character — it never overwrites an existing one. Export is on each character card on the right. The dashed “Upload character” card on the right does the same thing.</p>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+    <div class="section" id="section-generate">
+      <div id="searchSlot-generate"></div>
+      <h2>Generate</h2>
+      <p class="mut">Make new images: name her, roll presets and face until she clicks, generate. Who she is (personality, backstory) lives in <b>Characters</b>.</p>
+    <div class="loadedBanner" id="generateLoadedBanner">No saved character loaded — generating a fresh character.</div>
+    <div class="row">
+      <div><label>Character name</label><input id="name" value="Mara"></div>
+      <div><label>Age appearance (21+)</label><input id="age" type="number" min="21" max="70" value="34"></div>
+    </div>
+    <button id="generate" style="width:100%;margin-top:12px;padding:14px;font-size:16px">Generate</button>
+    <button id="stopContinuous" style="display:none;width:100%;margin-top:8px;padding:12px;font-size:15px;background:#8c2f2f;color:#fff">■ Stop continuous generation</button>
+    <div class="spec" id="continuousStatus" style="display:none;margin-top:8px"></div>
+    <p class="mut">Candidates → <b>Continuous</b> keeps generating one image at a time with these settings until you press Stop (above), change the Candidates dropdown, or an error stops it. Blank seed = fresh random seed each image; a pinned seed counts up by one each round. <b>Auto-refine, Quality, the detailed-photos toggle, face-crop identity, hands-away, and vary-pose below apply to every Continuous image too</b> — auto-refine runs before the next round starts, so each finished image takes longer but lands polished.</p>
+    <label>Face identity spec (randomized to fight same-face)</label>
+    <div class="spec" id="spec"></div>
+    <div class="row" style="margin-top:8px">
+      <button class="secondary" id="reroll">Reroll face</button>
+      <button class="secondary" id="lockSpec">Lock / unlock</button>
+    </div>
+    <label>Body / feature presets</label>
+    <div class="presetGrid" id="presets"></div>
+    <div class="row" style="margin-top:8px">
+      <button class="secondary" id="rerollPresets">Randomize presets</button>
+      <button class="secondary" id="clearPresets">Set presets to Random</button>
+    </div>
+    <p class="mut">Random means the prototype picks that dimension each time you randomize. Choose a specific option to test it directly. Lock / unlock above also locks these presets.</p>
+    <label>Identity reference (pixel identity)</label>
+    <div class="refBox" id="referenceBox"><div class="mut">No reference selected. In the gallery, click “Use this person” on any previous generation to copy that specific person into new scenes.</div></div>
+    <label>Identity strength <span id="strengthVal">80%</span></label>
+    <input id="identityStrength" type="range" min="30" max="120" step="5" value="80">
+    <p class="mut">Higher = closer to the reference face, but can fight the scene/outfit prompt. 80% is a good start; 90–100% for tightest match; above 100% can look pasted-on. Requires the IPAdapter identity add-on in ComfyUI.</p>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="cropIdentity" checked style="width:auto"> Crop identity reference to face (recommended)</label>
+    <p class="mut">A full-body reference photo drags its pose and framing into every generation — that's how hands, hats, and hair end up covering the face scene after scene. With this on, only the head/shoulders region (top 45%, center 70%) feeds the identity add-on, for single references and both blend references. Turn it off only if your reference is already a tight face close-up and results get worse.</p>
+    <label>Scene / outfit / action</label>
+    <textarea id="scene">close waist-up portrait by a rain-streaked cafe window in late afternoon light, wearing a charcoal wool coat, looking toward the camera with a subtle knowing expression, candid photograph, 85mm lens, natural skin texture, individual character</textarea>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="eyeContact" checked style="width:auto"> Face the camera with direct eye contact by default</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="detailMode" checked style="width:auto"> More detailed photos (eyes, teeth, hands)</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="handsAway" style="width:auto"> Keep hands away from face</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="varyPose" style="width:auto"> Vary pose each image (batches &amp; Continuous)</label>
+    <p class="mut">“Keep hands away from face” adds hands-down / face-fully-visible wording and blocks hands, hats, or hair covering the face — shown in the prompt preview. “Vary pose” rotates a pose phrase per image (arms at sides, hands in pockets, holding a coffee cup, arms crossed, hand on hip, walking toward camera, leaning on a wall, sitting relaxed) so batches and Continuous don't settle into one pose rut; the status line names the current pose.</p>
+    <div class="row"><div><label>Auto-refine passes after each image</label>
+      <select id="autoRefine"><option value="0">None (fastest)</option><option value="1" selected>1 light pass (recommended)</option><option value="2">2 light passes (best, slowest)</option></select></div></div>
+    <div class="row"><div><label>Quality (trade speed for sampling quality)</label>
+      <select id="qualityMode">
+        <option value="standard" selected>Standard — 28 steps, CFG 4.5 (fastest)</option>
+        <option value="high">High — 40 steps, CFG 4.0 (~1.4× time)</option>
+        <option value="max">Max — 50 steps, CFG 3.5 + auto Detail face/hands (~1.8× + detail)</option>
+      </select></div></div>
+    <p class="mut" id="qualityNote">Standard is the everyday recipe. High/Max add sampling steps and ease CFG down for cleaner anatomy and skin; Max also runs Detail face + hands automatically when the detailer add-on is ready. Applies to Generate, batches, blend, and Continuous. Saved across updates.</p>
+    <p class="mut">Detail mode adds realistic eyes/teeth/hands wording to every prompt and blocks common glitches (crossed eyes, fused teeth, extra fingers). Auto-refine runs the light 25% second pass automatically on each new image — roughly doubles render time per pass, so a batch of 12 takes a while. Turn both off for fast exploring, on for keepers.</p>
+    <p class="mut">Best for a new persona's first image, so "Use this person" has a clear frontal reference. If your scene says otherwise (looking away, profile, eyes closed, over her shoulder…), your scene wins. Uncheck for candid shots.</p>
+    <label>Negative prompt</label>
+    <textarea id="negative" style="min-height:64px">generic face, same face, bland symmetrical beauty face, model-like face, airbrushed, plastic skin, CGI, cartoon, deformed hands, extra fingers, extra arms, extra hands, duplicate limbs, fused fingers, blurry</textarea>
+    <div class="row">
+      <div><label>Seed (blank = random)</label><input id="seed" placeholder="random"></div>
+      <div><label>Candidates (queued one at a time)</label>
+        <select id="count"><option>1</option><option>2</option><option>4</option><option>6</option><option>8</option><option>10</option><option>12</option><option value="continuous">Continuous (until stopped)</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Format</label><select id="format">
+        <option value="portrait" selected>Portrait 2:3</option>
+        <option value="portrait34">Portrait 3:4</option>
+        <option value="square">Square 1:1</option>
+        <option value="landscape">Landscape 3:2</option>
+        <option value="wide">Wide 16:9</option>
+        <option value="tall">Tall 9:16</option>
+      </select></div>
+      <div><label>Resolution</label><select id="resolution">
+        <option value="native" selected>Native SDXL (~1 MP, fastest)</option>
+        <option value="large">Large / 1080p class (~2 MP)</option>
+        <option value="xl">XL / 1440p class (~3.7 MP, slow)</option>
+        <option value="uhd">4K experimental (~8 MP, may run out of VRAM)</option>
+      </select></div>
+    </div>
+    <p class="mut" id="sizeNote"></p>
+    <label>Prompt preview</label>
+    <div class="spec" id="preview"></div>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+    <div class="section" id="section-edit">
+      <h2>Edit</h2>
+      <p class="mut">Modify an existing image or an existing character.</p>
+      <div class="editSubTabs">
+        <button class="secondary" id="editTabImage" onclick="setEditMode('image')">Image</button>
+        <button class="secondary" id="editTabCharacter" onclick="setEditMode('character')">Character</button>
+      </div>
+      <div id="editImagePanel">
+      <p class="mut">The gallery is on the right. Refine light/strong, Detail face + hands, <b>Edit region</b> (paint an area, describe what appears there), and Upscale 2×/4× buttons live on each gallery image — they modify that image, original untouched. “Set as character portrait” makes an image the loaded character's portrait + identity reference.</p>
+    <label>Blend two people into someone new</label>
+    <div class="refBox" id="blendBox"><div class="mut">In the gallery, click “Blend A” on one image and “Blend B” on another (fictional/generated characters), set how strongly each contributes, then Generate blend with your current scene and presets.</div></div>
+    <div class="row">
+      <div><label>Blend A strength <span id="blendAVal">60%</span></label><input id="blendAWeight" type="range" min="0" max="100" step="5" value="60"></div>
+      <div><label>Blend B strength <span id="blendBVal">60%</span></label><input id="blendBWeight" type="range" min="0" max="100" step="5" value="60"></div>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="generateBlend">Generate blend</button>
+      <button class="secondary" id="clearBlend">Clear blend selection</button>
+    </div>
+      <p class="mut">Generate blend uses the scene, presets, format, and candidate count currently set in <b>Generate</b>.</p>
+      </div>
+      <div id="editCharacterPanel" style="display:none">
+      <p class="mut">Pick a character card on the right to load her into these fields. Her look (presets, face spec, scene) lives in <b>Generate</b> — loading restores and locks it there; identity strength is there too.</p>
+      <div class="loadedBanner" id="editLoadedBanner">No saved character loaded.</div>
+      <div class="row">
+        <div><label>Character name</label><input id="nameE" value="Mara"></div>
+        <div><label>Age appearance (21+)</label><input id="ageE" type="number" min="21" max="70" value="34"></div>
+      </div>
+    <label>Personality / traits</label>
+    <textarea id="personalityE" style="min-height:64px" placeholder="e.g. dry wit, warm but guarded, loves rain and old films…"></textarea>
+    <label>Backstory / lore</label>
+    <textarea id="backstoryE" style="min-height:64px" placeholder="Where she's from, her life, shared history… (feeds chat later)"></textarea>
+    <div class="row">
+      <div><label>Likes</label><input id="likesE" placeholder="optional"></div>
+      <div><label>Dislikes</label><input id="dislikesE" placeholder="optional"></div>
+    </div>
+      <div class="row" style="margin-top:10px">
+        <button id="charUpdate" disabled>Update loaded character</button>
+      </div>
+    <label>Knowledge files (guidebooks, lore, notes — no practical size limit)</label>
+    <div id="knowledgeBox"><p class="mut">Load a saved character, then attach text files (.txt, .md, .csv, .json, up to 20 MB each). They are stored with her on this computer and searched here; chat retrieval plugs into them later. PDF support comes later.</p></div>
+    <div class="row" style="margin-top:6px">
+      <input type="file" id="knowledgeFile" accept=".txt,.md,.csv,.json,text/plain,text/markdown">
+      <button class="secondary" id="knowledgeUpload">Attach to character</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <input id="knowledgeQuery" placeholder="Search her knowledge files…">
+      <button class="secondary" id="knowledgeSearch">Search</button>
+    </div>
+    <div id="knowledgeResults"></div>
+      </div>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+    <div class="section" id="section-upload">
+      <h2>Upload</h2>
+      <p class="mut">Upload images, whole character packages, and blend. Knowledge files live in <b>Edit → Character</b>.</p>
+      <label>Upload character package</label>
+      <div class="row"><button class="secondary" id="charImportBtnU" title="Upload a portable .character.zip bundle as a new character">Upload character</button>
+      <input type="file" id="charImportFileU" accept=".zip,application/zip" hidden></div>
+      <p class="mut">Upload a portable .character.zip bundle (details, portrait, reference, knowledge files) as a NEW character — it never overwrites an existing one.</p>
+      <label>Import image from disk</label>
+    <div class="row" style="margin-bottom:8px;align-items:end">
+      <div><label>Import image from disk (PNG/JPG/WebP)</label>
+      <select id="importRating"><option value="">Rating: current mode</option><option value="sfw">Flag SFW</option><option value="nsfw">Flag NSFW</option></select></div>
+      <button class="secondary" id="importBtn">Import image</button>
+      <input type="file" id="importFile" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
+    </div>
+      <p class="mut">Imported images land in the gallery (the Uploads tab on the right) and work with Favorite, Use this person, Set as character portrait, Blend, Refine, Detail, and Upscale.</p>
+    <label>Blend two people into someone new</label>
+    <div class="refBox" id="blendBoxU"><div class="mut">In the gallery, click “Blend A” on one image and “Blend B” on another (fictional/generated characters), set how strongly each contributes, then Generate blend with your current scene and presets.</div></div>
+    <div class="row">
+      <div><label>Blend A strength <span id="blendAValU">60%</span></label><input id="blendAWeightU" type="range" min="0" max="100" step="5" value="60"></div>
+      <div><label>Blend B strength <span id="blendBValU">60%</span></label><input id="blendBWeightU" type="range" min="0" max="100" step="5" value="60"></div>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="generateBlendU">Generate blend</button>
+      <button class="secondary" id="clearBlendU">Clear blend selection</button>
+    </div>
+      <p class="mut">Generate blend uses the scene, presets, format, and candidate count currently set in <b>Generate</b>. Pick Blend A / Blend B on gallery images.</p>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+    <div class="section" id="section-admin">
+      <div id="searchSlot-admin"></div>
+      <h2>Admin</h2>
+      <p class="mut">User lookup at the top — results and account details open on the right. Engine, update, and keeper controls below.</p>
+      <label>Prototype update</label>
+      <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
+      <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
+      <p class="mut">Pick an update zip here; gallery, characters, knowledge files, config, and PIN are preserved. Then press Update UI / restart dashboard right below and check the version badge.</p>
+      <label>Update UI / restart dashboard</label>
+      <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
+      <p class="mut">Use this right after installing an update: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
+      <label>GitHub updates</label>
+      <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/omnius-studio" autocomplete="off" spellcheck="false" style="flex:1">
+      <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
+      <div class="row" style="margin-top:6px">
+        <button class="secondary" id="updateCheckBtn">Check for updates</button>
+        <button id="updateInstallBtn" style="display:none">Download &amp; install update</button>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
+      <div class="spec" id="updateStatus">Not checked yet this session.</div>
+      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle, then ask you to restart the dashboard.</p>
+    <label>Image engine (ComfyUI)</label>
+    <div class="row" style="margin-bottom:8px">
+      <button class="secondary" id="engineModeLocal">Local (this laptop)</button>
+      <button class="secondary" id="engineModeRemote">Remote (rented box)</button>
+    </div>
+    <div id="remoteEngineFields" style="display:none">
+      <label>Remote ComfyUI URL</label>
+      <input id="remoteComfyUrl" type="url" placeholder="http://127.0.0.1:18188" autocomplete="off" spellcheck="false">
+      <p class="mut">This is the address <b>this dashboard</b> uses to reach the rented box's ComfyUI — usually the local end of an SSH tunnel (<b>http://127.0.0.1:18188</b>), or an https tunnel address. Never paste a username/password into it, and never expose ComfyUI directly to the internet: it has no login of its own.</p>
+      <label>Session cost ticker (placeholder estimate only)</label>
+      <div class="row"><input id="remoteHourlyRate" type="number" min="0" step="0.01" placeholder="Hourly rate, e.g. 0.49" style="flex:1"></div>
+      <div class="spec" id="remoteCostTicker">Remote session not started.</div>
+      <p class="mut">The ticker starts when you switch to Remote and estimates cost from your hourly rate. It is a reminder only — it does <b>not</b> stop the rented box or stop billing. Idle auto-stop is planned, not built yet: stop the box at the provider when you finish.</p>
+    </div>
+    <label>Remote balance tracker (estimate)</label>
+    <div class="row">
+      <input id="remoteBalanceInput" type="number" min="0" step="0.01" placeholder="Current balance $, e.g. 25" style="flex:1">
+      <input id="remoteStorageMonthly" type="number" min="0" step="0.01" placeholder="Storage $/mo, e.g. 7" title="Storage cost per month for parked models (accrues even in Local mode)" style="flex:1">
+      <button class="secondary" id="remoteBalanceSet" style="flex:0 0 auto">Set balance</button>
+    </div>
+    <div class="spec" id="remoteBalanceDisplay">No remote balance set yet. Type your current provider balance and press Set balance; the estimate then counts down with remote usage and storage.</div>
+    <p class="mut">Estimate only — your provider's balance is the truth. Set the balance again any time (after topping up, or to correct drift) and the estimate reconciles from there. Storage accrues even while Local is selected, because parked models keep costing a little; GPU usage only accrues in Remote.</p>
+    <label>Usage &amp; rates by model/service (estimate)</label>
+    <div id="usageRatesTable"><p class="mut">Loading usage…</p></div>
+    <div class="spec" id="usageSummary">No usage tracked yet.</div>
+    <div class="row" style="margin-top:6px">
+      <input id="usageCustomName" type="text" placeholder="Custom category, e.g. Music" style="flex:1">
+      <input id="usageCustomRate" type="number" min="0" step="0.01" placeholder="$/hr" style="flex:0 0 90px">
+      <button class="secondary" id="usageAddCustom" style="flex:0 0 auto">Add category</button>
+      <button class="secondary" id="usageSaveRates" style="flex:0 0 auto">Save rates</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <select id="usageLogCategory" style="flex:1"></select>
+      <input id="usageLogMinutes" type="number" min="0" step="1" placeholder="Minutes" style="flex:0 0 110px">
+      <button class="secondary" id="usageLogBtn" style="flex:0 0 auto">Log usage</button>
+    </div>
+    <p class="mut">Blank rate = use the engine hourly rate above. Image jobs (generate, refine, detail, upscale, edit region, blend, Continuous) bank automatically as Image generation while Remote is on; remote time outside a job banks as Other / idle, so every remote minute is counted once. Video, chat, voice, 3D, and custom work can be logged by hand until those features bank their own time. Past costs keep the rate they were banked at — changing a rate never reprices history.</p>
+    <div class="row" style="margin:8px 0">
+      <button class="secondary" id="engineModeSave">Save engine settings</button>
+      <button class="secondary" id="engineTest">Test connection</button>
+    </div>
+    <div class="spec" id="engineModeResult">Local engine: generation uses this laptop's ComfyUI at 127.0.0.1:8188.</div>
+    <div class="spec" id="engineStatus" style="margin-top:8px">Checking engine…</div>
+    <div class="row" style="margin-top:8px">
+      <button class="secondary" id="engineLaunch">Launch engine</button>
+      <button class="secondary" id="engineStop">Stop engine</button>
+      <button class="secondary" id="engineRestart">Restart engine</button>
+    </div>
+    <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> now lives right under the Update button above.</p>
+    <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
+      <label>Keeper folder (on this computer)</label>
+      <div class="row"><input id="keeperFolder" type="text" placeholder="e.g. C:\Users\You\Documents\CharacterKeepers" autocomplete="off" spellcheck="false" style="flex:1">
+      <button class="secondary" id="keeperSave" style="flex:0 0 auto">Save keeper folder</button></div>
+      <p class="mut">Where keeper images get <b>copied</b> to (originals stay in the gallery, untouched). The folder is created on first use if it doesn't exist. Then tick images in the gallery and press “Copy selected to keeper folder”, or use “Copy to keepers” on a single image. Tip: point it somewhere that gets backed up (Documents, a synced folder, a second drive) so keepers survive this laptop.</p>
+      <p class="mut">SFW switch is in the upper-right corner (Alt+S or backtick also switches). Returning to adult mode requires your PIN (change the default in config.json; never share the new one). SFW mode is enforced by the server: NSFW images, portraits, references, and exports are hidden/refused.</p>
+      <div class="versionFooter">Version <span class="versionFooterText" id="adminVersionBadge">v…</span></div>
+    </div>
+    <div id="searchParking" style="display:none"></div>
+  </section>
+  <section class="card" id="rightCharacters">
+    <h2 style="margin-top:0;font-size:16px">Your characters <span class="badge" id="charCountBadge"></span></h2>
+    <p class="mut"><b>Load character</b> makes her the active character and jumps to Generate. Select highlights her for the actions at top-left; Edit for quick changes; Export her portable bundle; Delete her record (gallery images stay).</p>
+    <div id="charSearchResults" class="searchResultsPanel"></div>
+    <div class="charGrid" id="charList"><p class="mut">Loading characters…</p></div>
+  </section>
+  <section class="card" id="rightGallery" style="display:none">
+    <h2 style="margin-top:0;font-size:16px">Gallery <span class="badge" id="modeBadge">adult</span></h2>
+    <div id="gallerySearchResults" class="searchResultsPanel"></div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="secondary" id="tabGallery" onclick="setTab('gallery')">Gallery</button>
+      <button class="secondary" id="tabOriginals" onclick="setTab('originals')">Originals</button>
+      <button class="secondary" id="tabArchive" onclick="setTab('archive')">Archive</button>
+      <button class="secondary" id="tabFavorites" onclick="setTab('favorites')">★ Favorites</button>
+      <button class="secondary" id="tabModified" onclick="setTab('modified')">Modified</button>
+      <button class="secondary" id="tabUploads" onclick="setTab('uploads')">Uploads</button>
+      <button class="secondary" id="tabBlended" onclick="setTab('blended')">Blended</button>
+    </div>
+    <div class="subTabs" id="modifiedSubTabs">
+      <button class="secondary" id="subAll" onclick="setModifiedFilter('all')">All modified</button>
+      <button class="secondary" id="subAuto" onclick="setModifiedFilter('auto')">Auto</button>
+      <button class="secondary" id="subManual" onclick="setModifiedFilter('manual')">Manual</button>
+    </div>
+    <div class="assignBar">
+      <span class="mut" id="selectedCount">0 images selected</span>
+      <select id="assignCharacter" title="Character to add the selected images to"></select>
+      <button class="secondary" id="assignBtn">Add selected to character</button>
+      <button class="secondary" id="keeperBtn" title="Copy the selected images into your keeper folder (Admin). Originals stay in the gallery.">Copy selected to keeper folder</button>
+      <button class="secondary" id="deleteSelectedBtn" title="Permanently delete the selected images (metadata + files). Character portrait/reference images are skipped and reported." style="background:#8c2f2f;color:#fff">Delete selected</button>
+      <button class="secondary" id="clearSelectionBtn">Clear selection</button>
+    </div>
+    <div id="characterFilterBar" style="display:none;margin-bottom:8px"><span class="badge" id="characterFilterLabel"></span>
+      <button class="secondary" style="padding:5px 10px;font-size:12px" onclick="clearCharacterFilter()">Show all images ✕</button></div>
+    <div id="ownerFilterBar" style="display:none;margin-bottom:8px"><span class="badge" id="ownerFilterLabel"></span>
+      <button class="secondary" style="padding:5px 10px;font-size:12px" onclick="clearOwnerFilter()">Show all images ✕</button></div>
+    <p class="mut" id="tabInfo"></p>
+    <div id="progressGallery"></div><div id="gallery"></div>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <button class="secondary" id="pagePrev" onclick="setPage(-1)">← Previous page</button>
+      <span class="mut" id="pageInfo" style="text-align:center"></span>
+      <button class="secondary" id="pageNext" onclick="setPage(1)">Next page →</button>
+    </div>
+  </section>
+  <section class="card" id="rightAdmin" style="display:none">
+    <h2 style="margin-top:0;font-size:16px">User accounts</h2>
+    <div id="adminRightResults"><p class="mut">Search by username / user ID on the left. Matching accounts appear here — click one to view its full details.</p></div>
+  </section>
+</main>
+<div id="lightbox" onclick="if(event.target===this)closeLightbox()">
+  <img id="lbImg" alt="">
+  <div class="lbBar"><button onclick="stepLightbox(-1)">← Prev</button><span id="lbCaption"></span><button id="lbFav" onclick="toggleFavorite(currentLightboxId,this)">☆ Favorite</button><button onclick="stepLightbox(1)">Next →</button><button onclick="closeLightbox()">Close ✕</button></div>
+</div>
+<div id="inpaintEditor">
+  <div class="inpaintPanel">
+    <h2>Edit region — paint where the change goes</h2>
+    <p class="mut">Paint over <b>where the new thing should appear</b> — for a baseball cap, paint the top of her head <i>and the space above it</i> where the cap will sit; for a baseball, paint over her hand. Then describe <b>only the addition</b> below (e.g. “red baseball cap”). Bigger change amount = bigger change. One region per pass works best — do the cap, then run Edit region again on the result for the ball.</p>
+    <div id="inpaintWrap"><img id="inpaintImg" alt=""><canvas id="inpaintCanvas"></canvas></div>
+    <div class="inpaintControls">
+      <div><label>Brush size: <span id="inpaintBrushLabel">80</span> px</label>
+        <input type="range" id="inpaintBrush" min="10" max="240" step="5" value="80"></div>
+      <div><label>Change amount: <span id="inpaintDenoiseLabel">75</span>% (higher = bigger change)</label>
+        <input type="range" id="inpaintDenoise" min="30" max="100" step="5" value="75"></div>
+    </div>
+    <label>What should appear / change in the painted area?</label>
+    <input id="inpaintPrompt" placeholder="e.g. red baseball cap worn forwards">
+    <div class="inpaintBtns">
+      <button class="secondary" id="inpaintEraseBtn" onclick="toggleInpaintErase()">Erase: off</button>
+      <button class="secondary" onclick="undoInpaintStroke()">Undo stroke</button>
+      <button class="secondary" onclick="clearInpaintMask()">Clear paint</button>
+      <button class="secondary" onclick="closeInpaintEditor()">Cancel</button>
+      <button id="inpaintGenerateBtn" onclick="generateInpaintEdit(this)">Generate edit</button>
+    </div>
+    <div id="inpaintStatus"></div>
+  </div>
+</div>
+<script>
+const axes = {
+  faceShape:["oval face","long face","square jawline","heart-shaped face","round face with defined cheekbones","diamond face shape"],
+  eyes:["deep-set almond eyes","wide-set round eyes","narrow upturned eyes","hooded eyes","close-set eyes with strong brow"],
+  nose:["straight nose with narrow bridge","broad nose with rounded tip","aquiline nose","short upturned nose","long nose with defined bridge"],
+  lips:["full lower lip","thin lips","wide mouth with slight asymmetry","bow-shaped lips"],
+  distinctive:["slightly crooked smile","one eyebrow naturally higher than the other","small scar through one eyebrow","noticeable gap between front teeth","strong cheekbones and a slightly asymmetric jaw","deep smile lines","prominent brow ridge","small beauty mark near the mouth"],
+  expression:["dry amused expression","thoughtful serious expression","warm restrained smile","confident direct gaze","tired but alert expression"]
+
+};
+const presetDefs = {
+  gender:{label:"Gender",options:{
+    "Female":"adult woman","Male":"adult man","Trans":"adult transgender person","Intersex":"adult intersex person"}},
+  skinTone:{label:"Skin tone",options:{
+    "Very fair":"very fair skin with visible natural texture","Fair":"fair skin with light freckling","Light olive":"light olive skin","Medium":"warm medium skin tone","Golden brown":"golden brown skin","Deep brown":"deep brown skin with natural sheen","Rich ebony":"rich ebony skin with natural sheen"}},
+  ethnicity:{label:"Ethnicity / type",options:{
+    "Asian":"East Asian facial features","Black":"Black African facial features","Latina":"Latin American facial features","White":"European facial features","Arab":"Arab Middle Eastern facial features","Indian":"South Asian Indian facial features","Elf":"fictional adult elf with elegant pointed ears","Alien":"fictional adult alien with subtle otherworldly facial features","Demon":"fictional adult demon with small curved horns"}},
+  hairStyle:{label:"Hair style",options:{
+    "Braided":"braided hair","Long":"long hair past the shoulders","Bangs":"hair with bangs","Ponytail":"hair in a ponytail","Short":"short hair","Bun":"hair in a neat bun","Two buns":"hair in two buns","Wavy":"wavy hair","Pixie":"pixie cut hair"}},
+  hairColor:{label:"Hair color",options:{
+    "Black":"black hair","Dark brown":"dark brown hair","Brown":"brown hair","Auburn":"auburn hair","Red":"red hair","Blonde":"blonde hair","Platinum blonde":"platinum blonde hair","Grey":"grey hair","White":"white hair","Pink":"pink hair","Blue":"blue hair","Purple":"purple hair"}},
+  eyeColor:{label:"Eye color",options:{
+    "Dark brown":"dark brown eyes","Brown":"brown eyes","Hazel":"hazel eyes","Amber":"amber eyes","Green":"green eyes","Grey-green":"grey-green eyes","Blue":"blue eyes","Blue-grey":"blue-grey eyes","Grey":"grey eyes","Violet":"violet eyes"}},
+  bodyType:{label:"Body type",options:{
+    "Slim":"slim build","Athletic":"athletic build","Voluptuous":"voluptuous build","Curvy":"curvy build","Muscular":"muscular build"}},
+  cupSize:{label:"Cup size",options:{
+    "Flat":"flat chest","A cup":"small A-cup bust","B cup":"B-cup bust","C cup":"C-cup bust","D cup":"D-cup bust","DD cup":"DD-cup bust","F cup":"large F-cup bust","G cup":"very large G-cup bust"}},
+  cockSize:{label:"Cock size",options:{
+    "Small":"small penis","Average":"average-size penis","Large":"large penis","XL":"extra-large penis"}},
+  bootySize:{label:"Booty size",options:{
+    "Small":"small hips and buttocks","Skinny":"skinny hips and buttocks","Athletic":"athletic hips and buttocks","Medium":"medium hips and buttocks","Large":"large hips and buttocks"}}
+};
+let spec = {}, presets = {}, locked = false, mode = "adult", galleryItems = [], referenceId = null;
+let currentTab = "gallery", currentPage = 1, totalPages = 1;
+let currentSection = "characters", modifiedFilter = "all", lastEngineStatus = "checking…", editMode = "image";
+let engineMode = "local", remoteSessionStartedAt = null, remoteHourlyRate = 0, engineFieldsLoaded = false;
+let remoteBalance = null; // last balance payload from server + fetchedAt, for live estimate
+// Helpers MUST be defined before setSection() is called below: const declarations
+// are not hoisted usable (temporal dead zone). Calling setSection first threw a
+// ReferenceError that killed the whole script — dead tabs, "v…" badge (v0.17.0 bug).
+const $ = id => document.getElementById(id);
+const pick = a => a[Math.floor(Math.random()*a.length)];
+const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const PAGE_VERSION = "0.20.0";
+window.addEventListener("error", e=>{
+  const el = document.getElementById("status");
+  if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
+});
+let rightOverride = null; // "gallery" | "characters" | null (search browsing)
+function applyRightPanel(){
+  let panel = "gallery";
+  if(currentSection==="admin") panel = "admin";
+  else if(currentSection==="characters") panel = "characters";
+  else if(currentSection==="edit" && editMode==="character") panel = "characters";
+  if(rightOverride && currentSection!=="admin") panel = rightOverride;
+  $("rightCharacters").style.display = panel==="characters" ? "" : "none";
+  $("rightGallery").style.display = panel==="gallery" ? "" : "none";
+  $("rightAdmin").style.display = panel==="admin" ? "" : "none";
+}
+function placeUserSearch(name){
+  // One shared search component (single set of IDs) moved to the top of
+  // Characters / Generate / Admin; parked hidden on Edit / Upload.
+  const box = $("userSearchBox"); if(!box) return;
+  const slot = $("searchSlot-"+name);
+  (slot || $("searchParking")).appendChild(box);
+}
+function setSection(name){
+  currentSection = name;
+  rightOverride = null;
+  ["characters","generate","edit","upload","admin"].forEach(n=>{
+    $("section-"+n).classList.toggle("active", n===name);
+    $("nav-"+n).classList.toggle("active", n===name);
+  });
+  placeUserSearch(name);
+  applyRightPanel();
+  if(name==="upload" && currentTab!=="uploads"){ currentTab="uploads"; currentPage=1; refreshGallery(); }
+  if(name==="admin") adminSearch();
+}
+function setEditMode(m){
+  editMode = m;
+  $("editImagePanel").style.display = m==="image" ? "" : "none";
+  $("editCharacterPanel").style.display = m==="character" ? "" : "none";
+  $("editTabImage").style.outline = m==="image" ? "2px solid var(--acc)" : "";
+  $("editTabCharacter").style.outline = m==="character" ? "2px solid var(--acc)" : "";
+  if(currentSection==="edit") setSection("edit");
+}
+function setModifiedFilter(f){ modifiedFilter = f; currentPage = 1; refreshGallery(); }
+setSection("characters");
+let characters = [], loadedCharacterId = null, selectedCharacterId = null;
+let selectedImageIds = new Set(), characterFilterId = null, characterFilterName = "";
+let ownerFilterActive = false, ownerFilterQuery = "", lastAdminSearchQuery = "";
+let blendA = null, blendB = null;
+
+function genderValue(){ return presets.gender?.value || "Female"; }
+function presetVisible(key){
+  if(key==="cupSize") return genderValue()!=="Male";
+  if(key==="cockSize") return genderValue()!=="Female";
+  return true;
+}
+function buildPresetUI(){
+  $("presets").innerHTML = Object.entries(presetDefs).filter(([key])=>presetVisible(key)).map(([key,def])=>`
+    <div><label>${def.label}</label><select id="preset-${key}" ${locked?"disabled":""}>
+      <option value="Random">Random</option>
+      ${Object.keys(def.options).map(o=>`<option value="${o}">${o}</option>`).join("")}
+    </select></div>`).join("");
+  Object.keys(presetDefs).filter(presetVisible).forEach(key=>{
+    const el=$("preset-"+key); el.value=presets[key]?.choice||"Random";
+    el.onchange=()=>{ setPreset(key, el.value); if(key==="gender") buildPresetUI(); render(); };
+  });
+}
+function setPreset(key, choice){
+  const def=presetDefs[key];
+  const chosen = choice==="Random" ? pick(Object.keys(def.options)) : choice;
+  presets[key]={choice, value:chosen, prompt:def.options[chosen]};
+}
+function randomizePresets(forceRandom=false){
+  if(locked) return;
+  Object.keys(presetDefs).forEach(key=>{
+    const choice = forceRandom ? (key==="gender" ? "Female" : "Random")
+                               : (presets[key]?.choice || "Random");
+    setPreset(key, choice);
+  });
+  buildPresetUI(); render();
+}
+function presetPrompt(){
+  return Object.entries(presets)
+    .filter(([k])=>presetVisible(k))
+    .filter(([k])=>!(k==="cockSize" && mode==="sfw"))
+    .map(([,p])=>p.prompt).join(", ");
+}
+function reroll(){
+  if(locked) return;
+  spec = Object.fromEntries(Object.entries(axes).map(([k,v])=>[k,pick(v)]));
+  render();
+}
+function gazeSpecified(scene){
+  return /looking (away|down|up|sideways|off|past|over|back)|looks (away|down|up|off|past)|gazing|gaze|profile|side view|over (her|the) shoulder|eyes closed|closed eyes|averted|turned away|facing away|back to (the )?camera|three-quarter view|looking at (the )?camera|eye contact|toward(s)? the camera|facing the camera/i.test(scene);
+}
+function promptText(){
+  const s = Object.values(spec).join(", ");
+  const scene = $("scene").value.trim();
+  const eye = ($("eyeContact").checked && !gazeSpecified(scene))
+    ? ", face turned toward the camera, looking directly at the camera, direct eye contact"
+    : "";
+  const detail = $("detailMode").checked
+    ? ", highly detailed realistic eyes with natural catchlights and visible iris texture, natural teeth with individual tooth separation, anatomically correct hands with five natural fingers, fine skin pores, sharp focus"
+    : "";
+  const handsAway = $("handsAway").checked
+    ? ", hands down at sides, face fully visible, nothing covering the face"
+    : "";
+  // "Vary pose" phrases are appended per image by the server (they rotate),
+  // so they intentionally don't appear in this static preview.
+  return `photorealistic portrait of a fictional ${$("age").value}-year-old ${presets.gender?.prompt||"adult woman"} named ${$("name").value}, ${presetPrompt()}, ${s}, ${scene}${eye}${detail}${handsAway}, detailed natural skin, realistic photography`;
+}
+function render(){
+  $("spec").textContent = Object.entries(presets).filter(([k])=>presetDefs[k] && presetVisible(k)).map(([k,v])=>`${presetDefs[k].label}: ${v.value}${v.choice==="Random"?" (random)":""}`).join("\n") + "\n" + Object.entries(spec).map(([k,v])=>`${k}: ${v}`).join("\n");
+  $("preview").textContent = promptText();
+}
+["name","age","scene"].forEach(id=>$(id).addEventListener("input",render));
+$("eyeContact").addEventListener("change",render);
+$("detailMode").addEventListener("change",render);
+$("handsAway").addEventListener("change",render);
+$("varyPose").addEventListener("change",render);
+$("cropIdentity").addEventListener("change",render);
+$("reroll").onclick = reroll;
+$("lockSpec").onclick = () => { locked=!locked; buildPresetUI(); $("status").textContent = locked ? "Face spec and presets locked for this character." : "Face spec and presets unlocked."; };
+
+async function api(path, opts={}){
+  const {timeoutMs, ...rest} = opts;
+  let signal = rest.signal;
+  if(timeoutMs && !signal && typeof AbortController !== "undefined"){
+    const ctl = new AbortController();
+    signal = ctl.signal;
+    setTimeout(()=>ctl.abort(), timeoutMs);
+  }
+  let r;
+  try{
+    r = await fetch(path,{headers:{"Content-Type":"application/json"},...rest,signal});
+  }catch(e){
+    if(e && e.name === "AbortError") throw new Error("timed out waiting for the dashboard");
+    throw e;
+  }
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
+  return data;
+}
+function fmtDuration(sec){
+  sec=Math.round(sec);
+  if(sec<60) return sec+"s";
+  const m=Math.floor(sec/60), r=sec%60;
+  return r? `${m}m ${r}s` : `${m}m`;
+}
+let currentLightboxId = null;
+async function toggleFavorite(id, btn){
+  try{
+    const r = await api("/api/favorite",{method:"POST",body:JSON.stringify({id})});
+    const item = galleryItems.find(i=>i.id===id);
+    if(item) item.favorite = r.favorite;
+    if(btn && btn.classList.contains("favBtn")){
+      btn.textContent = r.favorite ? "★" : "☆";
+      btn.classList.toggle("on", r.favorite);
+    }
+    if(currentLightboxId===id) $("lbFav").textContent = r.favorite ? "★ Favorited" : "☆ Favorite";
+    if(currentTab==="favorites") refreshGallery();
+  }catch(e){ $("status").textContent = e.message; }
+}
+function openLightbox(id){
+  const item = galleryItems.find(i=>i.id===id); if(!item) return;
+  currentLightboxId = id;
+  $("lbImg").src = "/images/" + item.file;
+  $("lbCaption").textContent = `${item.character?.name||"Character"} · seed ${item.seed}` +
+    (item.width ? ` · ${item.width}×${item.height}` : "") +
+    ` · ${galleryItems.indexOf(item)+1} of ${galleryItems.length}`;
+  $("lbFav").textContent = item.favorite ? "★ Favorited" : "☆ Favorite";
+  $("lightbox").classList.add("open");
+}
+function closeLightbox(){ $("lightbox").classList.remove("open"); currentLightboxId = null; }
+function stepLightbox(delta){
+  const idx = galleryItems.findIndex(i=>i.id===currentLightboxId);
+  const next = galleryItems[idx + delta];
+  if(next) openLightbox(next.id);
+}
+document.addEventListener("keydown", e=>{
+  if(!$("lightbox").classList.contains("open")) return;
+  if(e.key==="Escape") closeLightbox();
+  if(e.key==="ArrowLeft") stepLightbox(-1);
+  if(e.key==="ArrowRight") stepLightbox(1);
+});
+function setTab(tab){ currentTab = tab; currentPage = 1; refreshGallery(); }
+function setPage(delta){
+  const next = Math.min(totalPages, Math.max(1, currentPage + delta));
+  if(next !== currentPage){ currentPage = next; refreshGallery(); }
+}
+
+// Duplicated fields stay live-synced: name/age appear in Characters (nameC),
+// Generate (name, the primary the prompt/payload read), and Edit (nameE);
+// personality/backstory/likes/dislikes in Characters (primary) and Edit (…E).
+function syncDupFields(fromEdit=false){
+  const pairs=[["name","nameE"],["age","ageE"],["personality","personalityE"],
+               ["backstory","backstoryE"],["likes","likesE"],["dislikes","dislikesE"]];
+  pairs.forEach(([a,b])=>{ if(fromEdit) $(a).value=$(b).value; else $(b).value=$(a).value; });
+  $("nameC").value = $("name").value; $("ageC").value = $("age").value;
+}
+function loadedCharacter(){ return characters.find(c=>c.id===loadedCharacterId) || null; }
+function selectedCharacter(){ return characters.find(c=>c.id===selectedCharacterId) || null; }
+function renderSelectedActions(){
+  const sel = selectedCharacter();
+  $("selectedActions").style.display = sel ? "" : "none";
+  if(sel){
+    $("selectedActionsTitle").textContent = `Selected: ${sel.name}${sel.age?" · "+sel.age:""} · ${sel.image_count||0} image${(sel.image_count||0)===1?"":"s"} · owner ${sel.owner?.username||"admin"}`;
+    $("selectedEditBtn").textContent = `Edit ${sel.name}`;
+    $("selectedGenerateBtn").textContent = `Generate assets for ${sel.name}`;
+  }
+}
+function renderAssignOptions(){
+  const keep = $("assignCharacter").value;
+  $("assignCharacter").innerHTML = characters.length
+    ? characters.map(c=>`<option value="${c.id}">${esc(c.name)} (${c.image_count||0} images)</option>`).join("")
+    : '<option value="">No characters yet</option>';
+  const want = keep && characters.some(c=>c.id===keep) ? keep
+             : (loadedCharacterId || selectedCharacterId || (characters[0]||{}).id || "");
+  if(want) $("assignCharacter").value = want;
+  updateSelectionBar();
+}
+function updateSelectionBar(){
+  const n = selectedImageIds.size;
+  $("selectedCount").textContent = `${n} image${n===1?"":"s"} selected`;
+  $("assignBtn").disabled = !n || !characters.length;
+  const kb = $("keeperBtn"); if(kb) kb.disabled = !n;
+  const db = $("deleteSelectedBtn"); if(db) db.disabled = !n;
+  $("clearSelectionBtn").disabled = !n;
+}
+function renderCharacters(){
+  const loaded = loadedCharacter();
+  renderSelectedActions(); renderAssignOptions();
+  $("loadedBanner").innerHTML = loaded
+    ? `Loaded character: <b>${esc(loaded.name)}</b>${loaded.age?` · ${loaded.age}`:""}${loaded.lora_filename?` · LoRA: ${esc(loaded.lora_filename)}`:""}`
+    : "No saved character loaded — you're editing a fresh character.";
+  $("generateLoadedBanner").innerHTML = loaded
+    ? `Generating as loaded character: <b>${esc(loaded.name)}</b>${loaded.age?` · ${loaded.age}`:""} — personality/backstory live in Characters.`
+    : "No saved character loaded — generating a fresh character. Save her in Characters to keep her.";
+  $("charUpdate").disabled = !loaded;
+  $("editLoadedBanner").innerHTML = loaded
+    ? `Editing loaded character: <b>${esc(loaded.name)}</b>${loaded.age?` · ${loaded.age}`:""}`
+    : "No saved character loaded — pick a card on the right first.";
+  $("charCountBadge").textContent = characters.length ? characters.length + (characters.length===1?" character":" characters") : "";
+  const uploadCard = `<div class="charCard uploadCharCard" id="uploadCharacterCard" title="Upload a portable .character.zip bundle as a new character" onclick="document.getElementById('charImportFile').click()">
+      <div class="bigPlus">+</div><div class="charName">Upload character</div>
+      <div class="mut">Add a character from a portable .character.zip package</div></div>`;
+  $("charList").innerHTML = uploadCard + (characters.length ? characters.map(c=>`
+    <div class="charCard ${c.id===loadedCharacterId?"loaded":""} ${c.id===selectedCharacterId?"selected":""}" onclick="selectCharacter('${c.id}')">
+      ${c.portrait_file ? `<img src="/images/${esc(c.portrait_file)}" alt="">`
+        : `<div class="noPortrait">${c.portrait_hidden ? "Portrait hidden in SFW mode" : "No portrait yet — generate a keeper, then “Set as character portrait”"}</div>`}
+      <div class="charName">${esc(c.name)}${c.id===loadedCharacterId?' <span class="badge">loaded</span>':""}${c.id===selectedCharacterId?' <span class="badge">selected</span>':""}</div>
+      <div class="mut">${c.age?c.age+" · ":""}${c.reference_id?"identity set":"no identity ref"}${c.lora_filename?" · LoRA: "+esc(c.lora_filename):""}</div>
+      <div class="mut">owner ${esc(c.owner?.username||"admin")} · ${c.image_count||0} image${(c.image_count||0)===1?"":"s"}</div>
+      ${c.personality?`<div class="mut">${esc(c.personality.slice(0,120))}${c.personality.length>120?"…":""}</div>`:""}
+      <div class="row">${c.id===loadedCharacterId
+        ? `<button class="loadCharBtn" disabled title="This is the currently loaded character">Loaded ✓</button>`
+        : `<button class="loadCharBtn" title="Make ${esc(c.name)} the active character and jump to Generate" onclick="event.stopPropagation();loadCharacter('${c.id}','generate')">Load character</button>`}</div>
+      <div class="row"><button class="secondary" onclick="event.stopPropagation();selectCharacter('${c.id}')">Select</button>
+      <button class="secondary" onclick="event.stopPropagation();editCharacter('${c.id}')">Edit</button></div>
+      <div class="row"><button class="secondary" onclick="event.stopPropagation();viewCharacterImages('${c.id}')">Images</button>
+      <button class="secondary" title="Download her as a portable .character.zip (details, portrait, reference, knowledge files)" onclick="event.stopPropagation();exportCharacter('${c.id}')">Export</button>
+      <button class="secondary" onclick="event.stopPropagation();deleteCharacter('${c.id}')">Delete</button></div>
+    </div>`).join("")
+    : '<p class="mut">No saved characters yet. Create one on the left, or upload a character package.</p>');
+}
+async function refreshCharacters(){
+  try{
+    const data = await api("/api/characters");
+    characters = data.characters || [];
+    if(loadedCharacterId && !characters.some(c=>c.id===loadedCharacterId)) loadedCharacterId = null;
+    if(selectedCharacterId && !characters.some(c=>c.id===selectedCharacterId)) selectedCharacterId = null;
+    renderCharacters();
+  }catch(e){ $("charList").innerHTML = '<p class="mut">Could not load characters: '+esc(e.message)+'</p>'; }
+}
+function characterPayload(id){
+  const loaded = loadedCharacter();
+  return {
+    id: id || undefined,
+    name: $("name").value.trim(), age: $("age").value,
+    presets, spec,
+    personality: $("personality").value, backstory: $("backstory").value,
+    likes: $("likes").value, dislikes: $("dislikes").value,
+    default_portrait_id: (id && loaded) ? (loaded.default_portrait_id || referenceId || null)
+                                        : (referenceId || null),
+    reference_id: referenceId || ((id && loaded) ? loaded.reference_id : null) || null,
+    lora_filename: (id && loaded) ? loaded.lora_filename : null,
+    lora_trigger: (id && loaded) ? loaded.lora_trigger : null
+  };
+}
+async function saveCharacter(asNew){
+  try{
+    const r = await api("/api/characters",{method:"POST",
+      body:JSON.stringify(characterPayload(asNew ? null : loadedCharacterId))});
+    loadedCharacterId = r.character.id;
+    await refreshCharacters(); renderCharacters(); refreshKnowledge();
+    $("status").textContent = `${r.created ? "Saved" : "Updated"} character “${r.character.name}”. She'll be in the library next time you open the studio, updates included.`;
+  }catch(e){ $("status").textContent = "Could not save character: " + e.message; }
+}
+function loadCharacter(id, dest="generate"){
+  const c = characters.find(x=>x.id===id); if(!c) return;
+  loadedCharacterId = id;
+  selectedCharacterId = id;
+  if(c.name) $("name").value = c.name;
+  if(c.age) $("age").value = c.age;
+  if(c.spec && Object.keys(c.spec).length) spec = {...c.spec};
+  if(c.presets && Object.keys(c.presets).length){
+    presets = JSON.parse(JSON.stringify(c.presets));
+    delete presets.breastSize;
+    Object.keys(presetDefs).forEach(k=>{ if(!presets[k]) setPreset(k, k==="gender" ? "Female" : "Random"); });
+  }
+  $("personality").value = c.personality || "";
+  $("backstory").value = c.backstory || "";
+  $("likes").value = c.likes || "";
+  $("dislikes").value = c.dislikes || "";
+  syncDupFields(false);
+  locked = true;
+  referenceId = (c.reference_id && !c.reference_hidden) ? c.reference_id : null;
+  buildPresetUI(); render(); renderCharacters(); renderReference(); refreshKnowledge();
+  $("status").textContent = `Loaded character “${c.name}” — presets and face spec restored and locked.` +
+    (c.reference_id
+      ? (c.reference_hidden ? " Her identity reference is NSFW-flagged, so it stays off in SFW mode."
+                            : " Her identity reference is set for “Use this person” generation.")
+      : " No identity reference saved yet — generate a keeper, then “Set as character portrait”.");
+  setSection(dest);
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function editCharacter(id){
+  selectedCharacterId = id;
+  loadCharacter(id, "edit");
+  setEditMode("character");
+}
+function selectCharacter(id){
+  if(currentSection==="edit" && editMode==="character"){ editCharacter(id); return; }
+  selectedCharacterId = id;
+  renderCharacters();
+  const c = selectedCharacter();
+  if(c) $("status").textContent = `Selected ${c.name}. Use Edit ${c.name} or Generate assets for ${c.name} at the top of the left section.`;
+}
+function viewCharacterImages(id){
+  const c = characters.find(x=>x.id===id); if(!c) return;
+  selectedCharacterId = id;
+  characterFilterId = id; characterFilterName = c.name;
+  currentPage = 1;
+  setSection("generate");
+  refreshGallery();
+}
+function clearCharacterFilter(){
+  characterFilterId = null; characterFilterName = ""; currentPage = 1;
+  refreshGallery();
+}
+function viewOwnerImages(query){
+  ownerFilterActive = true;
+  ownerFilterQuery = (query===undefined ? lastAdminSearchQuery : query);
+  lastAdminSearchQuery = ownerFilterQuery;
+  currentPage = 1;
+  if(currentSection==="admin") setSection("generate");
+  rightOverride = "gallery"; applyRightPanel();
+  refreshGallery();
+  $("status").textContent = ownerFilterQuery
+    ? `Gallery filtered to images owned by matching “${ownerFilterQuery}”. Clear the filter above the gallery to see everything.`
+    : "Gallery showing images from all owners (96 per page). Clear the filter above the gallery to return to the normal tabs.";
+  $("rightGallery").scrollIntoView({behavior:"smooth", block:"start"});
+}
+function clearOwnerFilter(){
+  ownerFilterActive = false; ownerFilterQuery = ""; currentPage = 1;
+  refreshGallery();
+}
+function browseSearchCharacters(){
+  rightOverride = "characters"; applyRightPanel();
+  $("rightCharacters").scrollIntoView({behavior:"smooth", block:"start"});
+}
+function browseSearchImages(query){ viewOwnerImages(query); }
+async function deleteCharacter(id){
+  const c = characters.find(x=>x.id===id); if(!c) return;
+  if(!confirm(`Delete saved character “${c.name}”? Her gallery images stay; the character record and her knowledge files are removed.`)) return;
+  try{
+    await api("/api/characters/delete",{method:"POST",body:JSON.stringify({id})});
+    if(loadedCharacterId===id) loadedCharacterId = null;
+    if(selectedCharacterId===id) selectedCharacterId = null;
+    await refreshCharacters(); refreshKnowledge();
+    $("status").textContent = `Deleted character “${c.name}”.`;
+  }catch(e){ $("status").textContent = e.message; }
+}
+async function exportCharacter(id){
+  const c = characters.find(x=>x.id===id); if(!c) return;
+  try{
+    const r = await fetch(`/api/characters/${id}/export`);
+    if(!r.ok){ const d = await r.json().catch(()=>({})); throw new Error(d.error || ("HTTP "+r.status)); }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") || "";
+    const m = disp.match(/filename="([^"]+)"/);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? m[1] : (c.name.replace(/[^A-Za-z0-9._-]+/g,"_") + ".character.zip");
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    $("status").textContent = `Exported “${c.name}” as a portable character bundle — details, portrait, reference, and knowledge files in one .character.zip you own.`;
+  }catch(e){ $("status").textContent = "Could not export character: " + e.message; }
+}
+async function importCharacterFile(inputId="charImportFile"){
+  const file = $(inputId).files[0];
+  if(!file) return;
+  $("status").textContent = `Importing character bundle “${file.name}”…`;
+  try{
+    const r = await fetch("/api/characters/import",{method:"POST",
+      headers:{"Content-Type":"application/zip","X-Filename":file.name},body:file});
+    const data = await r.json().catch(()=>({}));
+    if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
+    await refreshCharacters(); await refreshGallery();
+    selectedCharacterId = data.character.id;
+    loadCharacter(data.character.id, "characters");
+    $("status").textContent = `Imported “${data.character.name}” as a new character — portrait, reference, and knowledge files came with her.`;
+  }catch(e){ $("status").textContent = "Could not import character: " + e.message; }
+  $(inputId).value = "";
+}
+async function setCharacterPortrait(imageId){
+  const loaded = loadedCharacter(); if(!loaded) return;
+  try{
+    const payload = characterPayload(loaded.id);
+    payload.default_portrait_id = imageId;
+    payload.reference_id = imageId;
+    const r = await api("/api/characters",{method:"POST",body:JSON.stringify(payload)});
+    referenceId = imageId;
+    await refreshCharacters(); await refreshGallery();
+    $("status").textContent = `Set as ${r.character.name}'s default portrait and identity reference.`;
+  }catch(e){ $("status").textContent = "Could not set portrait: " + e.message; }
+}
+function newCharacter(){
+  loadedCharacterId = null;
+  $("personality").value = ""; $("backstory").value = "";
+  $("likes").value = ""; $("dislikes").value = "";
+  syncDupFields(false);
+  referenceId = null; locked = false;
+  randomizePresets(true); reroll(); renderCharacters(); renderReference(); refreshKnowledge();
+  $("status").textContent = "Fresh character. Name her, roll presets/face until she clicks, generate a first portrait, then “Save as new character”.";
+}
+function fmtBytes(n){ return n<1024 ? n+" B" : n<1048576 ? (n/1024).toFixed(1)+" KB" : (n/1048576).toFixed(1)+" MB"; }
+async function refreshKnowledge(){
+  const boxes = [$("knowledgeBox")];
+  if(!loadedCharacterId){
+    boxes.forEach(box=>box.innerHTML = '<p class="mut">Load a saved character, then attach text files (.txt, .md, .csv, .json, up to 20 MB each). They are stored with her on this computer and searched here; chat retrieval plugs into them later. PDF support comes later.</p>');
+    return;
+  }
+  try{
+    const data = await api(`/api/characters/${loadedCharacterId}/knowledge`);
+    const files = data.files || [];
+    const html = files.length ? files.map(f=>`
+      <div class="row" style="align-items:center;margin:4px 0">
+        <div><b>${esc(f.name)}</b> <span class="mut">${fmtBytes(f.size)} · ${f.chars.toLocaleString()} characters</span></div>
+        <button class="secondary" onclick="deleteKnowledge('${esc(f.name)}')">Delete</button>
+      </div>`).join("")
+      : '<p class="mut">No knowledge files yet. Attach her guidebook, lore notes, song drafts — size is not the limit here.</p>';
+    boxes.forEach(box=>box.innerHTML = html);
+  }catch(e){ boxes.forEach(box=>box.innerHTML = '<p class="mut">Could not list knowledge files: '+esc(e.message)+'</p>'); }
+}
+async function uploadKnowledge(suffix=""){
+  if(!loadedCharacterId){ $("status").textContent = "Load (or save) a character first, then attach knowledge files to her."; return; }
+  const file = $("knowledgeFile"+suffix).files[0];
+  if(!file){ $("status").textContent = "Choose a .txt, .md, .csv, or .json file first."; return; }
+  try{
+    const r = await fetch(`/api/characters/${loadedCharacterId}/knowledge`,{method:"POST",
+      headers:{"X-Filename":encodeURIComponent(file.name)},body:file});
+    const data = await r.json().catch(()=>({}));
+    if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
+    $("knowledgeFile"+suffix).value = "";
+    await refreshKnowledge();
+    $("status").textContent = `Attached “${data.file.name}” (${data.file.chars.toLocaleString()} characters) to ${loadedCharacter()?.name || "character"}.`;
+  }catch(e){ $("status").textContent = "Knowledge upload failed: " + e.message; }
+}
+async function deleteKnowledge(name){
+  if(!loadedCharacterId) return;
+  if(!confirm(`Delete knowledge file “${name}” from this character?`)) return;
+  try{
+    await api(`/api/characters/${loadedCharacterId}/knowledge/delete`,{method:"POST",body:JSON.stringify({name})});
+    await refreshKnowledge();
+    $("status").textContent = `Deleted knowledge file “${name}”.`;
+  }catch(e){ $("status").textContent = e.message; }
+}
+async function searchKnowledge(suffix=""){
+  if(!loadedCharacterId){ $("status").textContent = "Load a character first, then search her knowledge files."; return; }
+  const q = $("knowledgeQuery"+suffix).value.trim();
+  if(!q) return;
+  try{
+    const data = await api(`/api/characters/${loadedCharacterId}/knowledge/search?q=${encodeURIComponent(q)}`);
+    const results = data.results || [];
+    $("knowledgeResults"+suffix).innerHTML = results.length
+      ? results.map(r=>`<div class="spec" style="margin-top:6px"><b>${esc(r.file)}</b><br>${esc(r.snippet)}</div>`).join("")
+      : '<p class="mut">No matches in her knowledge files.</p>';
+  }catch(e){ $("status").textContent = e.message; }
+}
+function renderBlend(){
+  const part = (label, sel) => sel
+    ? `<img src="/images/${esc(sel.file)}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:8px"> <span><b>${label}:</b> ${esc(sel.label)}</span>`
+    : `<span class="mut">${label}: not selected</span>`;
+  const html = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${part("Blend A",blendA)}${part("Blend B",blendB)}</div>` +
+    ((!blendA || !blendB) ? '<div class="mut" style="margin-top:6px">Pick both in the gallery with the “Blend A” / “Blend B” buttons.</div>' : "");
+  $("blendBox").innerHTML = html; $("blendBoxU").innerHTML = html;
+}
+function setBlend(slot, id){
+  const item = galleryItems.find(i=>i.id===id); if(!item) return;
+  const sel = {id, file:item.file, label:(item.character?.name || "Character") + " · seed " + item.seed};
+  if(slot==="a") blendA = sel; else blendB = sel;
+  renderBlend();
+  $("status").textContent = `Blend ${slot.toUpperCase()} set to ${sel.label}.` + ((blendA && blendB) ? " Both selected — set strengths and Generate blend in Edit (Image) or Upload." : " Now pick the other one.");
+  if(blendA && blendB && currentSection!=="edit" && currentSection!=="upload"){ setSection("edit"); setEditMode("image"); }
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function clearBlend(){ blendA = null; blendB = null; renderBlend(); $("status").textContent = "Blend selection cleared."; }
+async function importImageFile(){
+  const file = $("importFile").files[0];
+  if(!file) return;
+  const rating = $("importRating").value || (mode==="sfw" ? "sfw" : "nsfw");
+  try{
+    const r = await fetch("/api/import-image",{method:"POST",
+      headers:{"X-Filename":encodeURIComponent(file.name),"X-Rating":rating},body:file});
+    const data = await r.json().catch(()=>({}));
+    if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
+    currentTab = "uploads"; currentPage = 1;
+    await refreshGallery();
+    $("status").textContent = `Imported “${file.name}” into the gallery (Uploads tab), flagged ${rating.toUpperCase()}. It works with Favorite, Use this person, Set as character portrait, Blend, Refine, and the rest.`;
+  }catch(e){ $("status").textContent = "Import failed: " + e.message; }
+  $("importFile").value = "";
+}
+async function refreshGallery(){
+  const data = await api(`/api/gallery?tab=${currentTab}&page=${currentPage}&sub=${modifiedFilter}` +
+    (characterFilterId ? `&character=${encodeURIComponent(characterFilterId)}` : "") +
+    (ownerFilterActive ? `&owner=${encodeURIComponent(ownerFilterQuery)}` : ""));
+  currentTab = data.tab; currentPage = data.page; totalPages = data.pages;
+  const c = data.counts || {};
+  $("tabGallery").textContent = `Gallery (${c.gallery ?? 0})`;
+  $("tabOriginals").textContent = `Originals (${c.originals ?? 0})`;
+  $("tabArchive").textContent = `Archive (${c.archive ?? 0})`;
+  $("tabFavorites").textContent = `★ Favorites (${c.favorites ?? 0})`;
+  $("tabModified").textContent = `Modified (${c.modified ?? 0})`;
+  $("tabUploads").textContent = `Uploads (${c.uploads ?? 0})`;
+  $("tabBlended").textContent = `Blended (${c.blended ?? 0})`;
+  $("modifiedSubTabs").classList.toggle("show", currentTab==="modified");
+  $("subAll").textContent = `All modified (${c.modified ?? 0})`;
+  $("subAuto").textContent = `Auto (${c.modified_auto ?? 0})`;
+  $("subManual").textContent = `Manual (${c.modified_manual ?? 0})`;
+  [["subAll","all"],["subAuto","auto"],["subManual","manual"]].forEach(([id,f])=>{
+    $(id).style.outline = modifiedFilter===f ? "2px solid var(--acc)" : "";
+  });
+  [["tabGallery","gallery"],["tabOriginals","originals"],["tabArchive","archive"],["tabFavorites","favorites"],["tabModified","modified"],["tabUploads","uploads"],["tabBlended","blended"]].forEach(([id,t])=>{
+    $(id).style.outline = currentTab===t ? "2px solid var(--acc)" : "";
+  });
+  $("ownerFilterBar").style.display = ownerFilterActive ? "" : "none";
+  if(ownerFilterActive) $("ownerFilterLabel").textContent =
+    `Showing ${c.owner_images ?? 0} image${(c.owner_images ?? 0)===1?"":"s"} owned by ${ownerFilterQuery ? "matching “"+ownerFilterQuery+"”" : "all owners"}`;
+  $("characterFilterBar").style.display = characterFilterId ? "" : "none";
+  if(characterFilterId) $("characterFilterLabel").textContent =
+    `Showing ${c.character_images ?? 0} image${(c.character_images ?? 0)===1?"":"s"} assigned to ${characterFilterName}`;
+  $("tabInfo").textContent = ownerFilterActive
+    ? `Images matching the Admin owner search${ownerFilterQuery ? " “"+ownerFilterQuery+"”" : " (all owners)"}, 96 per page. Clear the filter to see everything.` :
+    characterFilterId
+    ? `Only images assigned to ${characterFilterName} (96 per page). Clear the filter to see everything. Assign more with the checkboxes.` :
+    currentTab==="gallery" ? "Your newest 48 finished images. Older ones move to Archive automatically." :
+    currentTab==="originals" ? "Pre-refine originals from auto-refine, 96 per page. The refined versions live in Gallery." :
+    currentTab==="favorites" ? "Images you starred, from any tab, 96 per page. Click the star again to un-favorite." :
+    currentTab==="modified" ? "Modified images, 96 per page. Auto = auto-refine passes that ran automatically after generation. Manual = Refine / Detail / Upscale you clicked yourself (older refined images from before v0.17.0 count as Manual)." :
+    currentTab==="uploads" ? "Images you brought in from elsewhere, 96 per page — image imports plus portrait/reference images restored from character bundles. They also still appear in Gallery/Archive by age." :
+    currentTab==="blended" ? "Images generated by blending two identity references (Blend A + Blend B), 96 per page. They also still appear in Gallery/Archive by age." :
+    "Older finished images beyond the newest 48, 96 per page. Nothing is deleted.";
+  $("pageInfo").textContent = totalPages > 1 ? `Page ${currentPage} of ${totalPages}` : "";
+  $("pagePrev").disabled = currentPage <= 1;
+  $("pageNext").disabled = currentPage >= totalPages;
+  mode = data.mode; updateModeUI();
+  galleryItems = data.items;
+  $("gallery").innerHTML = data.items.map(i=>`
+    <figure class="${i.id===referenceId?"selected":""} ${selectedImageIds.has(i.id)?"multiSelected":""}"><label class="selBox" title="Select this image (add to character, copy to keepers, or delete)"><input type="checkbox" ${selectedImageIds.has(i.id)?"checked":""} onchange="toggleImageSelection('${i.id}',this.checked)"></label><button class="favBtn ${i.favorite?"on":""}" title="${i.favorite?"Un-favorite":"Favorite"}" onclick="toggleFavorite('${i.id}',this)">${i.favorite?"★":"☆"}</button><button class="ratingBtn ${i.rating==="sfw"?"sfw":"nsfw"}" title="Currently flagged ${i.rating==="sfw"?"SFW — visible in SFW mode. Click to flag NSFW (hidden in SFW mode).":"NSFW — hidden in SFW mode. Click to flag SFW (visible in SFW mode)."}" onclick="setRating('${i.id}','${i.rating==="sfw"?"nsfw":"sfw"}')">${i.rating==="sfw"?"👁 SFW":"🙈 NSFW"}</button><img src="/images/${i.file}" alt="" onclick="openLightbox('${i.id}')">
+    <figcaption>${i.character?.name||"Character"} · <b>${i.rating==="sfw"?"SFW":"NSFW"}</b> · seed ${i.seed}<br>${i.checkpoint}${i.width?`<br>${i.width}×${i.height} · ${(i.width*i.height/1e6).toFixed(1)} MP`:""}${i.duration_seconds?` · took ${fmtDuration(i.duration_seconds)}`:""}${i.reference_id?`<br>identity reference used${i.reference_crop?" (face-cropped)":""}`:""}${i.pose?`<br>pose: ${esc(i.pose)}`:""}${i.upscale_factor?`<br>upscaled ${i.upscale_factor}× with ${i.upscale_model||"AI upscaler"}`:""}${i.refine_denoise?`<br>refined second pass (${Math.round(i.refine_denoise*100)}%)`:""}${i.detailed_from?`<br>face/hand detail pass`:""}${i.imported?`<br>imported image`:""}${i.blend_references?`<br>blend of two references`:""}${i.inpainted_from?`<br>region edit: ${esc(i.edit_prompt||"")}`:""}${i.character_id?`<br>assigned to ${esc(i.character_name||"character")}`:""}<br>owner ${esc(i.owner?.username||"admin")}</figcaption>
+<div class="galleryBtns"><button class="secondary" onclick="selectReference('${i.id}')">Use this person</button><button class="secondary" onclick="useSetting('${i.id}')">Use this setting</button></div><div class="galleryBtns"><button class="secondary" onclick="upscaleImage('${i.id}',2,this)">Upscale 2×</button><button class="secondary" onclick="upscaleImage('${i.id}',4,this)">Upscale 4×</button></div><div class="galleryBtns"><button class="secondary" onclick="refineImage('${i.id}',0.25,this)">Refine light 25%</button><button class="secondary" onclick="refineImage('${i.id}',0.45,this)">Refine strong 45%</button></div>${loadedCharacterId?`<div class="galleryBtns"><button class="secondary" onclick="setCharacterPortrait('${i.id}')">Set as character portrait</button></div>`:""}<div class="galleryBtns"><button class="secondary" onclick="setBlend('a','${i.id}')">Blend A</button><button class="secondary" onclick="setBlend('b','${i.id}')">Blend B</button></div><div class="galleryBtns"><button class="secondary" onclick="detailImage('${i.id}',this)">Detail face + hands</button><button class="secondary" title="Paint over an area and describe what should appear there" onclick="openInpaintEditor('${i.id}')">Edit region</button><button class="secondary" title="Copy this image into your keeper folder (set it in Admin). The original stays in the gallery." onclick="copyToKeepers(['${i.id}'],this)">Copy to keepers</button></div></figure>`).join("")
+    || `<p class="mut">${currentTab==="uploads" ? "No uploads yet. Use the Upload tab to import an image generated elsewhere." : currentTab==="blended" ? "No blended images yet. Pick Blend A and Blend B on two gallery images, then Generate blend in Edit (Image) or Upload." : "No images in this mode yet."}</p>`;
+  renderReference(); updateSelectionBar();
+}
+function toggleImageSelection(id, checked){
+  if(checked) selectedImageIds.add(id); else selectedImageIds.delete(id);
+  updateSelectionBar();
+  refreshGallery();
+}
+async function assignSelectedImages(){
+  const charId = $("assignCharacter").value;
+  if(!selectedImageIds.size){ $("status").textContent = "Tick the checkbox on at least one image first."; return; }
+  if(!charId){ $("status").textContent = "Create or import a character first, then add images to her."; return; }
+  try{
+    const r = await api("/api/images/assign",{method:"POST",
+      body:JSON.stringify({ids:[...selectedImageIds], character_id:charId})});
+    selectedImageIds.clear();
+    await refreshCharacters(); await refreshGallery();
+    $("status").textContent = `Added ${r.assigned} image${r.assigned===1?"":"s"} to ${r.character_name} — she now has ${r.image_count} assigned image${r.image_count===1?"":"s"}.`;
+  }catch(e){ $("status").textContent = "Could not add images: " + e.message; }
+}
+async function copyToKeepers(ids, btn){
+  if(!ids || !ids.length){ $("status").textContent = "Tick the checkbox on at least one image first."; return; }
+  if(btn) btn.disabled = true;
+  try{
+    const r = await api("/api/images/keepers",{method:"POST",
+      body:JSON.stringify({ids})});
+    $("status").textContent = `Copied ${r.copied} keeper image${r.copied===1?"":"s"} to ${r.folder} — originals stay in the gallery.`;
+    return r;
+  }catch(e){ $("status").textContent = "Keeper copy failed: " + e.message; }
+  finally{ if(btn) btn.disabled = false; }
+}
+async function copySelectedToKeepers(){
+  const r = await copyToKeepers([...selectedImageIds], $("keeperBtn"));
+  if(r){ selectedImageIds.clear(); await refreshGallery(); }
+}
+async function deleteSelectedImages(){
+  const n = selectedImageIds.size;
+  if(!n){ $("status").textContent = "Tick the checkbox on at least one image first."; return; }
+  if(!confirm(`Permanently delete ${n} selected image${n===1?"":"s"}? This removes the gallery entries and the image files. Character portrait/reference images are skipped and reported, not deleted. This cannot be undone.`)) return;
+  const btn = $("deleteSelectedBtn"); if(btn) btn.disabled = true;
+  try{
+    const r = await api("/api/images/delete",{method:"POST",
+      body:JSON.stringify({ids:[...selectedImageIds]})});
+    (r.deleted_ids||[]).forEach(id=>{
+      selectedImageIds.delete(id);
+      if(referenceId===id) referenceId = null;
+      if(blendA && blendA.id===id) blendA = null;
+      if(blendB && blendB.id===id) blendB = null;
+    });
+    renderBlend(); renderReference();
+    await refreshCharacters(); await refreshGallery();
+    $("status").textContent = `Deleted ${r.deleted} image${r.deleted===1?"":"s"}.` +
+      (r.skipped ? ` Skipped ${r.skipped} (character portrait/reference or not found) — those are still selected.` : "");
+  }catch(e){ $("status").textContent = "Delete failed: " + e.message; }
+  finally{ updateSelectionBar(); }
+}
+async function saveKeeperFolder(){
+  try{
+    const r = await api("/api/settings/keeper",{method:"POST",
+      body:JSON.stringify({keeper_folder:$("keeperFolder").value.trim()})});
+    $("status").textContent = r.message;
+  }catch(e){ $("status").textContent = "Keeper folder not saved: " + e.message; }
+}
+function searchResultsHTML(data, q){
+  const cc = data.counts?.characters ?? 0, ic = data.counts?.images ?? 0;
+  const accounts = data.accounts || [];
+  if(!cc && !ic && !accounts.length)
+    return `<p class="mut">No characters or images owned by “${esc(q)}”. Everything is owned by admin until multi-user arrives — try “admin”, or clear the search to see all.</p>`;
+  const shown = (data.characters||[]).slice(0,20);
+  return `<p class="mut">${cc} character${cc===1?"":"s"} · ${ic} image${ic===1?"":"s"}${q?` matching “${esc(q)}”`:" (all owners)"}</p>` +
+    accounts.map(a=>`
+      <div class="accountCard" onclick="openAccount('${esc(a.owner?.user_id||a.owner?.username||"admin")}')">
+        <b>${esc(a.owner?.username||"admin")}</b> <span class="mut">user ID ${esc(a.owner?.user_id||"admin")}</span>
+        <div class="mut">${a.characters} character${a.characters===1?"":"s"} · ${a.images} image${a.images===1?"":"s"}</div>
+        <div class="row" style="margin-top:8px">
+          <button class="secondary" onclick="event.stopPropagation();openAccount('${esc(a.owner?.user_id||a.owner?.username||"admin")}')">View account</button>
+          <button class="secondary" onclick="event.stopPropagation();browseSearchCharacters()">Characters</button>
+          <button class="secondary" onclick="event.stopPropagation();browseSearchImages('${esc(a.owner?.username||"admin")}')">Images</button>
+        </div>
+      </div>`).join("") +
+    shown.map(c=>`
+      <div class="adminResult">
+        ${c.portrait_file?`<img src="/images/${esc(c.portrait_file)}" alt="">`:""}
+        <div style="flex:1"><b>${esc(c.name)}</b>${c.age?` · ${c.age}`:""}<div class="mut">owner ${esc(c.owner?.username||"admin")} (${esc(c.owner?.user_id||"admin")}) · ${c.image_count||0} images</div></div>
+        <button class="secondary" onclick="selectCharacter('${c.id}');browseSearchCharacters()">Select</button>
+        <button class="secondary" onclick="editCharacter('${c.id}')">Edit</button>
+        <button class="secondary" onclick="viewCharacterImages('${c.id}')">Images</button>
+      </div>`).join("") +
+    (cc > shown.length ? `<p class="mut">…and ${cc - shown.length} more character${cc - shown.length===1?"":"s"} — refine the search to narrow the list.</p>` : "") +
+    (ic ? `<div class="row" style="margin-top:8px"><button class="secondary" onclick="viewOwnerImages()">View ${ic} matching image${ic===1?"":"s"} in gallery →</button></div>` : "");
+}
+async function adminSearch(){
+  const q = $("adminUserSearch").value.trim();
+  lastAdminSearchQuery = q;
+  const targetId = currentSection==="admin" ? "adminRightResults"
+                 : currentSection==="characters" ? "charSearchResults"
+                 : "gallerySearchResults";
+  try{
+    const data = await api(`/api/admin/search?q=${encodeURIComponent(q)}`);
+    const html = searchResultsHTML(data, q);
+    // Results land on the right side of whichever section searched;
+    // Admin's right panel is otherwise a clear account screen.
+    $(targetId).innerHTML = html;
+    if(currentSection!=="admin") $("adminRightResults").innerHTML = html;
+    const cc = data.counts?.characters ?? 0, ic = data.counts?.images ?? 0;
+    $("userSearchSummary").textContent = `${cc} character${cc===1?"":"s"} · ${ic} image${ic===1?"":"s"} — results on the right.`;
+  }catch(e){ $(targetId).innerHTML = '<p class="mut">Search failed: '+esc(e.message)+'</p>'; }
+}
+async function openAccount(userKey){
+  if(currentSection!=="admin") setSection("admin");
+  $("adminRightResults").innerHTML = '<p class="mut">Loading account…</p>';
+  try{
+    const d = await api(`/api/admin/account?q=${encodeURIComponent(userKey)}`);
+    const a = d.account || {};
+    const chars = d.characters || [], imgs = d.recent_images || [];
+    $("adminRightResults").innerHTML = `
+      <div class="row" style="align-items:center"><button class="secondary" style="flex:0 0 auto" onclick="adminSearch()">← Back to results</button>
+      <h3 style="margin:0;flex:1">${esc(a.username||"admin")}</h3></div>
+      <div class="detailGrid">
+        <div class="detailBox"><div class="mut">Username</div><b>${esc(a.username||"admin")}</b></div>
+        <div class="detailBox"><div class="mut">User ID</div><b>${esc(a.user_id||"admin")}</b></div>
+        <div class="detailBox"><div class="mut">Characters</div><b>${d.counts?.characters ?? chars.length}</b></div>
+        <div class="detailBox"><div class="mut">Images</div><b>${d.counts?.images ?? 0}</b></div>
+      </div>
+      <p class="mut">Account view is read-only for now — this screen is the prep for future website account editing.</p>
+      <div class="row"><button class="secondary" disabled title="Arrives with multi-user accounts">Edit account (planned)</button>
+      <button class="secondary" onclick="viewOwnerImages('${esc(a.username||"admin")}')">View all images in gallery →</button></div>
+      <label>Characters</label>
+      ${chars.length ? chars.map(c=>`
+        <div class="adminResult">
+          ${c.portrait_file?`<img src="/images/${esc(c.portrait_file)}" alt="">`:""}
+          <div style="flex:1"><b>${esc(c.name)}</b>${c.age?` · ${c.age}`:""}<div class="mut">${c.image_count||0} images${c.lora_filename?" · LoRA: "+esc(c.lora_filename):""}</div></div>
+          <button class="secondary" onclick="selectCharacter('${c.id}');setSection('characters')">Select</button>
+          <button class="secondary" onclick="editCharacter('${c.id}')">Edit</button>
+          <button class="secondary" onclick="viewCharacterImages('${c.id}')">Images</button>
+        </div>`).join("") : '<p class="mut">No characters on this account.</p>'}
+      <label>Recent images</label>
+      ${imgs.length ? `<div class="recentThumbs">${imgs.map(i=>`<img src="/images/${esc(i.file)}" alt="" title="${esc(i.character?.name||"")} · seed ${esc(i.seed??"")}">`).join("")}</div>`
+                    : '<p class="mut">No images visible in the current mode.</p>'}`;
+  }catch(e){ $("adminRightResults").innerHTML = '<p class="mut">Could not load account: '+esc(e.message)+'</p>'; }
+}
+async function setRating(id, rating){
+  try{
+    await api("/api/rating",{method:"POST",body:JSON.stringify({id,rating})});
+    await refreshGallery();
+    $("status").textContent = rating==="sfw"
+      ? "Image flagged SFW. It will stay visible when SFW mode is on."
+      : "Image flagged NSFW. It will be hidden when SFW mode is on.";
+  }catch(e){ $("status").textContent=e.message; }
+}
+function renderReference(){
+  const item = galleryItems.find(i=>i.id===referenceId);
+  const loaded = loadedCharacter();
+  if(!item && referenceId && loaded && loaded.reference_id===referenceId && loaded.reference_file){
+    $("referenceBox").innerHTML=`<img src="/images/${esc(loaded.reference_file)}" alt=""><div><b>${esc(loaded.name)}</b><div class="mut">Identity reference from saved character</div><button class="secondary" style="margin-top:6px;padding:6px 10px" onclick="clearReference()">Clear reference</button></div>`;
+    return;
+  }
+  if(!item){ referenceId=null; $("referenceBox").innerHTML='<div class="mut">No reference selected. In the gallery, click “Use this person” on any previous generation to copy that specific person into new scenes.</div>'; return; }
+  $("referenceBox").innerHTML=`<img src="/images/${item.file}" alt=""><div><b>${item.character?.name||"Character"}</b><div class="mut">Identity reference selected · seed ${item.seed}</div><button class="secondary" style="margin-top:6px;padding:6px 10px" onclick="clearReference()">Clear reference</button></div>`;
+}
+async function upscaleImage(id, factor, btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Upscaling…";
+  $("status").textContent = `Upscaling ${factor}× with the AI upscaler — this can take a minute on a 6 GB card. The original stays untouched.`;
+  try{
+    const r = await api("/api/upscale", {method:"POST", body: JSON.stringify({id, factor})});
+    if(r.error){ $("status").textContent = r.error; return; }
+    $("status").textContent = `Upscaled ${factor}× done: ${r.item.width}×${r.item.height}. It is at the top of the gallery.`;
+    await refreshGallery();
+  }catch(e){ $("status").textContent = "Upscale failed: " + e.message; }
+  finally{ btn.disabled = false; btn.textContent = old; }
+}
+async function refineImage(id, denoise, btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Refining…";
+  $("status").textContent = `Second-pass refine at ${Math.round(denoise*100)}%: the model re-renders this image gently to repair artifacts while keeping composition. Original stays untouched.`;
+  try{
+    const r = await api("/api/refine", {method:"POST", body: JSON.stringify({id, denoise})});
+    if(r.error){ $("status").textContent = r.error; return; }
+    $("status").textContent = "Refine done — the polished copy is at the top of the gallery. Upscale that one for best quality.";
+    await refreshGallery();
+  }catch(e){ $("status").textContent = "Refine failed: " + e.message; }
+  finally{ btn.disabled = false; btn.textContent = old; }
+}
+async function detailImage(id, btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Detailing…";
+  $("status").textContent = "Detailing face (eyes/teeth) then hands: each region is detected, cropped, re-rendered at high detail, and blended back. Original stays untouched.";
+  try{
+    const r = await api("/api/detail", {method:"POST", body: JSON.stringify({id})});
+    if(r.error){ $("status").textContent = r.error; return; }
+    $("status").textContent = "Detail pass done — the repaired copy is at the top of the gallery.";
+    await refreshGallery();
+  }catch(e){ $("status").textContent = "Detail failed: " + e.message; }
+  finally{ btn.disabled = false; btn.textContent = old; }
+}
+
+// ---- Edit region (inpaint): paint a mask, describe the addition ----
+let inpaintId = null, inpaintStrokes = [], inpaintErase = false, inpaintDrawing = null;
+function openInpaintEditor(id){
+  const item = galleryItems.find(i=>i.id===id);
+  if(!item){ $("status").textContent = "That image is not on this gallery page anymore — refresh and try again."; return; }
+  inpaintId = id; inpaintStrokes = []; inpaintErase = false; inpaintDrawing = null;
+  $("inpaintEraseBtn").textContent = "Erase: off";
+  $("inpaintPrompt").value = "";
+  $("inpaintStatus").textContent = "";
+  const img = $("inpaintImg"), canvas = $("inpaintCanvas");
+  img.onload = ()=>{
+    // Canvas backing store = natural image size, so painted coordinates
+    // align 1:1 with the real image no matter how it is scaled on screen.
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    redrawInpaintMask();
+  };
+  img.src = "/images/" + item.file;
+  $("inpaintEditor").classList.add("open");
+}
+function closeInpaintEditor(){ $("inpaintEditor").classList.remove("open"); inpaintId = null; }
+function toggleInpaintErase(){
+  inpaintErase = !inpaintErase;
+  $("inpaintEraseBtn").textContent = "Erase: " + (inpaintErase ? "on" : "off");
+}
+function clearInpaintMask(){ inpaintStrokes = []; redrawInpaintMask(); }
+function undoInpaintStroke(){ inpaintStrokes.pop(); redrawInpaintMask(); }
+function drawStroke(ctx, stroke, style){
+  if(!stroke.points.length) return;
+  ctx.save();
+  ctx.strokeStyle = style; ctx.fillStyle = style;
+  ctx.lineWidth = stroke.size; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if(stroke.erase && style === "display") ctx.globalCompositeOperation = "destination-out";
+  ctx.beginPath();
+  ctx.moveTo(stroke.points[0][0], stroke.points[0][1]);
+  if(stroke.points.length === 1) ctx.lineTo(stroke.points[0][0]+0.1, stroke.points[0][1]+0.1);
+  for(const pt of stroke.points.slice(1)) ctx.lineTo(pt[0], pt[1]);
+  ctx.stroke();
+  ctx.restore();
+}
+function redrawInpaintMask(){
+  const canvas = $("inpaintCanvas"); if(!canvas.width) return;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for(const stroke of inpaintStrokes)
+    drawStroke(ctx, stroke, stroke.erase ? "display" : "rgba(255,64,64,0.55)");
+}
+function inpaintPoint(ev){
+  const canvas = $("inpaintCanvas"), rect = canvas.getBoundingClientRect();
+  return [ (ev.clientX - rect.left) * canvas.width / rect.width,
+           (ev.clientY - rect.top) * canvas.height / rect.height ];
+}
+function initInpaintEditor(){
+  const canvas = $("inpaintCanvas");
+  canvas.addEventListener("pointerdown", ev=>{
+    ev.preventDefault();
+    try{ canvas.setPointerCapture(ev.pointerId); }catch(e){}
+    inpaintDrawing = {erase: inpaintErase,
+                      size: Number($("inpaintBrush").value),
+                      points: [inpaintPoint(ev)]};
+    inpaintStrokes.push(inpaintDrawing);
+    redrawInpaintMask();
+  });
+  canvas.addEventListener("pointermove", ev=>{
+    if(!inpaintDrawing) return;
+    inpaintDrawing.points.push(inpaintPoint(ev));
+    redrawInpaintMask();
+  });
+  const end = ()=>{ inpaintDrawing = null; };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  $("inpaintBrush").addEventListener("input", e=>{
+    $("inpaintBrushLabel").textContent = e.target.value; });
+  $("inpaintDenoise").addEventListener("input", e=>{
+    $("inpaintDenoiseLabel").textContent = e.target.value; });
+}
+function exportInpaintMaskBase64(){
+  const src = $("inpaintCanvas");
+  const out = document.createElement("canvas");
+  out.width = src.width; out.height = src.height;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, out.width, out.height);
+  // Paint strokes white (repaint), erase strokes black (keep original).
+  for(const stroke of inpaintStrokes)
+    drawStroke(ctx, stroke, stroke.erase ? "#000" : "#fff");
+  return out.toDataURL("image/png").split(",", 2)[1];
+}
+async function generateInpaintEdit(btn){
+  if(!inpaintId) return;
+  if(!inpaintStrokes.some(st=>!st.erase)){
+    $("inpaintStatus").textContent = "Paint over the area where the change should go first."; return;
+  }
+  const prompt = $("inpaintPrompt").value.trim();
+  if(!prompt){
+    $("inpaintStatus").textContent = "Describe what should appear in the painted area first — just the addition, e.g. “red baseball cap”."; return;
+  }
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Editing…";
+  $("inpaintStatus").textContent = "Repainting the painted area — the rest of the photo stays untouched. This takes about as long as a generation.";
+  try{
+    const r = await api("/api/inpaint", {method:"POST", body: JSON.stringify({
+      id: inpaintId, mask_base64_png: exportInpaintMaskBase64(),
+      prompt, denoise: Number($("inpaintDenoise").value)/100 })});
+    if(r.error){ $("inpaintStatus").textContent = r.error; return; }
+    closeInpaintEditor();
+    currentTab = "gallery"; currentPage = 1;
+    await refreshGallery();
+    $("status").textContent = `Region edit done (“${prompt}”) — the edited copy is at the top of the gallery, original untouched. Run Edit region on it again for a second addition.`;
+  }catch(e){ $("inpaintStatus").textContent = "Edit failed: " + e.message; }
+  finally{ btn.disabled = false; btn.textContent = old; }
+}
+function selectReference(id){
+  referenceId=id;
+  const item=galleryItems.find(i=>i.id===id);
+  if(item?.character) restoreSettings(id, true);
+  refreshGallery();
+  $("status").textContent="Person selected. Her saved identity was restored and locked, and that image will be used as the pixel reference. Your current scene was left unchanged.";
+  syncDupFields(false); setSection("generate");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function clearReference(){ referenceId=null; refreshGallery(); }
+function restoreSettings(id, lockAfter=false){
+  const item=galleryItems.find(i=>i.id===id); if(!item) return;
+  const c=item.character||{};
+  if(c.name) $("name").value=c.name;
+  if(c.age) $("age").value=c.age;
+  if(c.spec) spec={...c.spec};
+  if(c.presets){
+    presets=JSON.parse(JSON.stringify(c.presets));
+    delete presets.breastSize;
+    Object.keys(presetDefs).forEach(k=>{ if(!presets[k]) setPreset(k, k==="gender" ? "Female" : "Random"); });
+  }
+  if(item.negative) $("negative").value=item.negative;
+  locked=!!lockAfter;
+  buildPresetUI(); render();
+  if(!lockAfter) $("status").textContent="Saved settings restored from that generation. Seed was not restored, so the next image is a fresh roll.";
+}
+function extractScene(item){
+  if(item.setting?.scene) return item.setting.scene;
+  if(item.character?.setting?.scene) return item.character.setting.scene;
+  let prompt=item.prompt||"";
+  prompt=prompt.replace(/, detailed natural skin, realistic photography.*$/,"");
+  const specText=Object.values(item.character?.spec||{}).join(", ");
+  if(specText){
+    const idx=prompt.indexOf(specText);
+    if(idx>=0) return prompt.slice(idx+specText.length).replace(/^,\s*/,"").trim();
+  }
+  return "";
+}
+function useSetting(id){
+  const item=galleryItems.find(i=>i.id===id); if(!item) return;
+  const scene=extractScene(item);
+  if(!scene){ $("status").textContent="That older image does not have a separately saved setting to copy."; return; }
+  $("scene").value=scene;
+  render();
+  $("status").textContent="Setting copied into the scene box. Your current person and identity reference were left unchanged.";
+  setSection("generate");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function updateModeUI(){
+  $("modeBadge").textContent = mode;
+  $("modeBtn").textContent = mode==="adult" ? "Switch to SFW" : "Return to adult (PIN)";
+  $("modeBtn").classList.toggle("sfw", mode==="sfw");
+  $("engineMini").textContent = "Engine: " + (engineMode==="remote"?"Remote ":"Local ") + lastEngineStatus + (mode==="sfw" ? " · SFW" : " · adult");
+  document.title = mode==="sfw" ? "Studio" : "Omnius Studio";
+  $("title").textContent = mode==="sfw" ? "Studio" : "Omnius Studio";
+  $("subtitle").textContent = mode==="sfw" ? "SFW mode · Alt+S or ` to return" : "Local photoreal prototype · Alt+S or ` switches SFW";
+}
+async function toggleMode(){
+  try{
+    if(mode==="adult"){
+      // Instant neutral UI first, then server enforcement.
+      document.querySelectorAll("figure img").forEach(img=>img.style.filter="blur(30px)");
+      const data = await api("/api/mode",{method:"POST",body:JSON.stringify({mode:"sfw"})});
+      mode = data.mode;
+    } else {
+      const pin = prompt("Enter adult-mode PIN:");
+      if(pin===null) return;
+      const data = await api("/api/mode",{method:"POST",body:JSON.stringify({mode:"adult",pin})});
+      mode = data.mode;
+    }
+    updateModeUI(); await refreshGallery(); await refreshCharacters();
+  }catch(e){ $("status").textContent = e.message; }
+}
+$("modeBtn").onclick = toggleMode;
+document.addEventListener("keydown", e=>{
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if((e.altKey && e.key.toLowerCase()==="s") || (!typing && e.key==="`")){
+    e.preventDefault(); toggleMode();
+  }
+});
+
+$("identityStrength").oninput=()=>{$("strengthVal").textContent=$("identityStrength").value+"%";};
+$("knowledgeUpload").onclick = () => uploadKnowledge("");
+$("knowledgeSearch").onclick = () => searchKnowledge("");
+$("knowledgeQuery").addEventListener("keydown", e=>{ if(e.key==="Enter") searchKnowledge(""); });
+$("clearBlend").onclick = clearBlend;
+$("clearBlendU").onclick = clearBlend;
+function syncBlendSliders(fromUpload){
+  const a = fromUpload ? $("blendAWeightU").value : $("blendAWeight").value;
+  const b = fromUpload ? $("blendBWeightU").value : $("blendBWeight").value;
+  $("blendAWeight").value=a; $("blendAWeightU").value=a;
+  $("blendBWeight").value=b; $("blendBWeightU").value=b;
+  $("blendAVal").textContent=a+"%"; $("blendAValU").textContent=a+"%";
+  $("blendBVal").textContent=b+"%"; $("blendBValU").textContent=b+"%";
+}
+$("blendAWeight").oninput = ()=>syncBlendSliders(false);
+$("blendBWeight").oninput = ()=>syncBlendSliders(false);
+$("blendAWeightU").oninput = ()=>syncBlendSliders(true);
+$("blendBWeightU").oninput = ()=>syncBlendSliders(true);
+[["name","nameE"],["age","ageE"],["personality","personalityE"],["backstory","backstoryE"],["likes","likesE"],["dislikes","dislikesE"]].forEach(([a,b])=>{
+  $(a).addEventListener("input",()=>{ $(b).value=$(a).value; if(a==="name") $("nameC").value=$(a).value; if(a==="age") $("ageC").value=$(a).value; });
+  $(b).addEventListener("input",()=>{ $(a).value=$(b).value; if(a==="name") $("nameC").value=$(b).value; if(a==="age") $("ageC").value=$(b).value; render(); });
+});
+$("nameC").addEventListener("input",()=>{ $("name").value=$("nameC").value; $("nameE").value=$("nameC").value; render(); });
+$("ageC").addEventListener("input",()=>{ $("age").value=$("ageC").value; $("ageE").value=$("ageC").value; render(); });
+$("assignBtn").onclick = assignSelectedImages;
+$("keeperBtn").onclick = copySelectedToKeepers;
+$("deleteSelectedBtn").onclick = deleteSelectedImages;
+$("qualityMode").onchange = async()=>{
+  try{
+    const r = await api("/api/settings/quality",{method:"POST",
+      body:JSON.stringify({quality:$("qualityMode").value})});
+    $("status").textContent = r.message + " Applies to Generate, batches, blend, and Continuous.";
+  }catch(e){ $("status").textContent = "Quality not saved: " + e.message; }
+};
+$("keeperSave").onclick = saveKeeperFolder;
+$("clearSelectionBtn").onclick = () => { selectedImageIds.clear(); updateSelectionBar(); refreshGallery(); };
+$("selectedEditBtn").onclick = () => { if(selectedCharacterId) editCharacter(selectedCharacterId); };
+$("selectedGenerateBtn").onclick = () => { if(selectedCharacterId) loadCharacter(selectedCharacterId, "generate"); };
+$("selectedImagesBtn").onclick = () => { if(selectedCharacterId) viewCharacterImages(selectedCharacterId); };
+$("selectedExportBtn").onclick = () => { if(selectedCharacterId) exportCharacter(selectedCharacterId); };
+$("selectedDeleteBtn").onclick = () => { if(selectedCharacterId) deleteCharacter(selectedCharacterId); };
+$("adminSearchBtn").onclick = adminSearch;
+$("adminUserSearch").addEventListener("input", ()=>{ clearTimeout(window._adminSearchT); window._adminSearchT=setTimeout(adminSearch,300); });
+$("adminUserSearch").addEventListener("keydown", e=>{ if(e.key==="Enter") adminSearch(); });
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = importImageFile;
+$("charNew").onclick = newCharacter;
+$("charSaveNew").onclick = () => saveCharacter(true);
+$("charUpdate").onclick = () => saveCharacter(false);
+$("charImportBtn").onclick = () => $("charImportFile").click();
+$("charImportFile").onchange = () => importCharacterFile("charImportFile");
+$("charImportBtnU").onclick = () => $("charImportFileU").click();
+$("charImportFileU").onchange = () => importCharacterFile("charImportFileU");
+$("rerollPresets").onclick = () => randomizePresets(false);
+$("clearPresets").onclick = () => randomizePresets(true);
+$("updateBtn").onclick = () => $("updateFile").click();
+$("updateFile").onchange = async () => {
+  const file = $("updateFile").files[0];
+  if(!file) return;
+  if(!confirm(`Install update from ${file.name}? Your gallery, config.json, PIN, and checkpoint settings will be preserved. A backup of the current app files will be saved first.`)) return;
+  $("status").textContent = "Checking update version…";
+  try{
+    let r = await fetch("/api/update",{method:"POST",headers:{"Content-Type":"application/zip"},body:file});
+    let data = await r.json().catch(()=>({}));
+    if(r.status===409 && data.needs_confirmation){
+      // Same version, downgrade, or version jump: ask before installing.
+      const label = {same:"Same version", older:"Older version — downgrade", skip:"Version jump"}[data.kind] || "Check update";
+      if(!confirm(`${label}: you are running v${data.current} and this file is v${data.incoming}.\n\n${data.message}`)){
+        $("status").textContent = `Update cancelled — still running v${data.current}. Pick the release zip you meant (filenames carry the version, e.g. local-photoreal-prototype-v${data.current}.zip).`;
+        $("updateFile").value=""; return;
+      }
+      $("status").textContent = "Installing update…";
+      r = await fetch("/api/update?confirm=1",{method:"POST",headers:{"Content-Type":"application/zip"},body:file});
+      data = await r.json().catch(()=>({}));
+    }
+    if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
+    $("status").textContent = data.message;
+  }catch(e){ $("status").textContent = "Update failed: " + e.message; }
+  $("updateFile").value="";
+};
+
+function fmtElapsed(sec){
+  sec=Math.max(0,Math.round(sec));
+  const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), r=sec%60;
+  return h? `${h}h ${m}m` : m? `${m}m ${r}s` : `${r}s`;
+}
+let usageInfo=null;
+function fmtUsageDuration(sec){
+  sec=Math.max(0,Number(sec||0));
+  if(sec<3600) return (sec/60).toFixed(1)+" min";
+  if(sec<86400) return (sec/3600).toFixed(2)+" hr";
+  return (sec/86400).toFixed(2)+" days";
+}
+function renderUsage(e){
+  if(!e || !Array.isArray(e.usage_categories)) return;
+  usageInfo=e;
+  const rows=e.usage_categories.map(c=>`<div class="row" style="align-items:center;margin:4px 0">
+    <span style="flex:1">${esc(c.name)}${c.live?" ● live":""}<br><span class="mut">${esc(c.duration_label)} · est. $${Number(c.cost).toFixed(2)} past cost</span></span>
+    <input type="number" min="0" step="0.01" class="usageRateInput" data-id="${esc(c.id)}" data-name="${esc(c.name)}" data-custom="${c.custom?1:0}" value="${c.rate==null?"":c.rate}" placeholder="${Number(c.effective_rate).toFixed(2)}" title="$/hr for ${esc(c.name)} (blank = engine rate)" style="flex:0 0 90px">
+    <span class="mut" style="flex:0 0 auto">$/hr</span>
+    ${c.custom?`<button class="secondary usageRemoveBtn" data-id="${esc(c.id)}" style="flex:0 0 auto">Remove</button>`:""}
+  </div>`).join("");
+  $("usageRatesTable").innerHTML=rows;
+  document.querySelectorAll(".usageRemoveBtn").forEach(btn=>btn.onclick=()=>{
+    btn.closest(".row").remove();
+    $("status").textContent="Category marked for removal — press Save rates to apply (its past cost folds into Other / idle).";
+  });
+  const sel=$("usageLogCategory"); const prev=sel.value;
+  sel.innerHTML=e.usage_categories.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+  if(prev) sel.value=prev;
+  updateUsageSummary();
+}
+function updateUsageSummary(){
+  const el=$("usageSummary"); if(!el || !usageInfo) return;
+  const b=estimatedBalanceNow();
+  let text=`Total tracked: ${fmtUsageDuration(usageInfo.usage_total_seconds)} · est. $${Number(usageInfo.usage_total_cost||0).toFixed(2)} past cost`;
+  if(usageInfo.usage_blended_rate_hourly) text+=` · blended $${Number(usageInfo.usage_blended_rate_hourly).toFixed(2)}/hr`;
+  if(b) text+=` · estimated balance $${b.estimated.toFixed(2)}`;
+  if(usageInfo.runway_label) text+=` · runway at current burn ($${Number(usageInfo.usage_burn_rate_hourly||0).toFixed(4)}/hr incl. storage): about ${usageInfo.runway_label} (${Number(usageInfo.runway_hours).toFixed(1)} hr / ${Number(usageInfo.runway_days).toFixed(2)} days)`;
+  else if(b) text+=" · runway: set an hourly rate to estimate";
+  text+=".";
+  el.textContent=text;
+}
+function collectUsageCategories(extra){
+  const cats=[...document.querySelectorAll(".usageRateInput")].map(inp=>({
+    id:inp.dataset.id, name:inp.dataset.name,
+    rate:inp.value.trim()===""?null:Number(inp.value)}));
+  if(extra) cats.push(extra);
+  return cats;
+}
+async function postUsage(body){
+  const r=await api("/api/engine/usage",{method:"POST",body:JSON.stringify(body)});
+  applyEngineModeUI(r);
+  $("status").textContent=r.message||"Usage saved.";
+  $("engineModeResult").textContent=r.message||"Usage saved.";
+  return r;
+}
+function estimatedBalanceNow(){
+  // Live estimate from the last server payload: typed balance minus
+  // usage banked up to fetch time, minus remote minutes since fetch,
+  // minus storage accrued since the balance was set.
+  if(!remoteBalance || remoteBalance.balance_amount==null || !remoteBalance.balance_set_at) return null;
+  const now=Date.now()/1000;
+  const extraUsage = engineMode==="remote" ? Number(remoteBalance.current_rate||remoteHourlyRate)*Math.max(0,now-remoteBalance.fetchedAt)/3600 : 0;
+  const storage = Number(remoteBalance.storage_monthly||0)*Math.max(0,now-remoteBalance.balance_set_at)/(30.4375*86400);
+  const usage = Number(remoteBalance.usage_since_set||0)+extraUsage;
+  return {estimated:Number(remoteBalance.balance_amount)-usage-storage, usage, storage};
+}
+function updateBalanceDisplay(){
+  const el=$("remoteBalanceDisplay"); if(!el) return;
+  const b=estimatedBalanceNow();
+  if(!b){
+    el.textContent="No remote balance set yet. Type your current provider balance and press Set balance; the estimate then counts down with remote usage and storage.";
+    el.style.outline="";
+    return;
+  }
+  const setDate=new Date(remoteBalance.balance_set_at*1000).toLocaleString();
+  let text=`Estimated balance: $${b.estimated.toFixed(2)} (set $${Number(remoteBalance.balance_amount).toFixed(2)} on ${setDate} · −$${b.usage.toFixed(2)} remote usage · −$${b.storage.toFixed(2)} storage). Estimate only — provider balance is truth.`;
+  if(b.estimated<0) text+=" ⚠ Estimated balance is below $0 — top up at the provider or set the real balance to reconcile.";
+  else if(b.estimated<5) text+=" ⚠ Low estimated balance (under $5) — consider topping up before a long Remote session.";
+  el.textContent=text;
+  el.style.outline = b.estimated<5 ? "2px solid #c0392b" : "";
+  const toggleBtn=$("engineToggleBtn");
+  if(toggleBtn && engineMode==="remote")
+    toggleBtn.title=`Image engine: Remote (rented box) — estimated balance $${b.estimated.toFixed(2)}; billing runs until you stop it at the provider. Click to switch back to Local (this laptop).`;
+}
+function updateCostTicker(){
+  const el=$("remoteCostTicker"); if(!el) return;
+  if(engineMode!=="remote" || !remoteSessionStartedAt){
+    el.textContent="Remote session not started. Switch to Remote to start the estimate ticker.";
+    updateBalanceDisplay();
+    return;
+  }
+  const elapsed=(Date.now()/1000)-remoteSessionStartedAt;
+  const cost=remoteHourlyRate*elapsed/3600;
+  updateUsageSummary();
+  el.textContent=`Remote session: ${fmtElapsed(elapsed)} elapsed · estimated $${cost.toFixed(2)} at $${Number(remoteHourlyRate||0).toFixed(2)}/hr (estimate only — stop the box at the provider to stop billing).`;
+  updateBalanceDisplay();
+}
+function applyEngineModeUI(e){
+  if(!e) return;
+  engineMode = e.mode==="remote" ? "remote" : "local";
+  remoteSessionStartedAt = e.session_started_at || null;
+  remoteHourlyRate = Number(e.hourly_rate||0);
+  $("engineModeLocal").style.outline = engineMode==="local" ? "2px solid var(--acc)" : "";
+  $("engineModeRemote").style.outline = engineMode==="remote" ? "2px solid var(--acc)" : "";
+  const toggleBtn=$("engineToggleBtn");
+  if(toggleBtn){
+    toggleBtn.textContent = engineMode==="remote" ? "Remote Enabled" : "Local Enabled";
+    toggleBtn.title = engineMode==="remote"
+      ? "Image engine: Remote (rented box) — billing runs until you stop it at the provider. Click to switch back to Local (this laptop)."
+      : "Image engine: Local (this laptop). Click to switch to Remote (rented box).";
+    toggleBtn.setAttribute("aria-pressed", engineMode==="remote" ? "true" : "false");
+    toggleBtn.style.outline = engineMode==="remote" ? "2px solid var(--acc)" : "";
+  }
+  $("remoteEngineFields").style.display = engineMode==="remote" ? "" : "none";
+  if(!engineFieldsLoaded || document.activeElement!==$("remoteComfyUrl"))
+    $("remoteComfyUrl").value = e.remote_url || "";
+  if(!engineFieldsLoaded || document.activeElement!==$("remoteHourlyRate"))
+    $("remoteHourlyRate").value = e.hourly_rate ? e.hourly_rate : "";
+  engineFieldsLoaded = true;
+  remoteBalance = {balance_amount:(e.balance_amount==null?null:Number(e.balance_amount)),
+    balance_set_at:e.balance_set_at||null, storage_monthly:Number(e.storage_monthly==null?7:e.storage_monthly),
+    usage_since_set:Number(e.usage_since_set||0), current_rate:Number(e.usage_current_rate||e.hourly_rate||0), fetchedAt:Date.now()/1000};
+  renderUsage(e);
+  if(document.activeElement!==$("remoteStorageMonthly"))
+    $("remoteStorageMonthly").value = remoteBalance.storage_monthly;
+  if(e.warning) $("engineModeResult").textContent = e.warning;
+  updateCostTicker();
+  updateBalanceDisplay();
+}
+async function saveEngineMode(mode){
+  if(mode==="remote" && engineMode!=="remote"){
+    const rate=Number($("remoteHourlyRate").value||remoteHourlyRate||0);
+    const rateNote=rate?` at about $${rate.toFixed(2)}/hr`:"";
+    if(!confirm(`Switch to the Remote engine (rented box)?\n\nBilling reminder: a rented box is billed${rateNote} for as long as it runs — switching back to Local here does not stop it. Billing only stops when you stop/pause the box at the provider. The cost ticker in Admin is an estimate and a reminder, not a shutoff.\n\nSwitch to Remote now?`)){
+      $("status").textContent="Stayed on Local — Remote not enabled, no billing started by this switch.";
+      $("engineModeResult").textContent="Stayed on Local. Remote was not enabled.";
+      return false;
+    }
+  }
+  try{
+    const r=await api("/api/engine/mode",{method:"POST",body:JSON.stringify({
+      mode, remote_url:$("remoteComfyUrl").value.trim(),
+      hourly_rate:Number($("remoteHourlyRate").value||0)})});
+    applyEngineModeUI(r);
+    $("engineModeResult").textContent = r.warning || r.message || "Engine settings saved.";
+    $("status").textContent = r.message || "Engine settings saved.";
+    await refreshEngine();
+    return true;
+  }catch(err){ $("engineModeResult").textContent = err.message; $("status").textContent = err.message; return false; }
+}
+async function toggleEngineMode(){
+  // Header Local/Remote switch: same save path as the Admin toggle, so
+  // header button, Admin buttons, cost ticker, and engine status stay in sync.
+  // Switching TO Remote asks first (billing reminder, in saveEngineMode);
+  // switching back to Local is immediate.
+  await saveEngineMode(engineMode==="remote" ? "local" : "remote");
+}
+async function refreshEngine(){
+  try{
+    const e=await api("/api/engine",{timeoutMs:6000});
+    applyEngineModeUI(e);
+    const where = engineMode==="remote" ? "Remote" : "Local";
+    const label={running:`● ${where} engine running`,starting:`● ${where} engine starting…`,stopped:`○ ${where} engine stopped`}[e.status]||e.status;
+    const ident=e.status==="running" ? (e.identity==="ready" ? " · Identity add-on: ready" : " · Identity add-on: not loaded yet") + (e.detailer==="ready" ? " · Detailer: ready" : " · Detailer: not loaded yet") : "";
+    const urlNote = e.url ? ` · ${e.url}` : " · no Remote URL saved yet";
+    $("engineStatus").textContent=label+urlNote+ident+(e.managed?" · launched from this dashboard":"")+(engineMode==="remote"?" · remote box is started/stopped at the provider":"");
+    lastEngineStatus = e.status;
+    $("engineMini").textContent = `Engine: ${where} ${e.status}` + (mode==="sfw" ? " · SFW" : " · adult");
+    const remote = engineMode==="remote";
+    $("engineLaunch").disabled = remote || e.status!=="stopped";
+    $("engineStop").disabled = remote || e.status==="stopped";
+    $("engineRestart").disabled = remote || e.status==="starting";
+    $("engineLocalNote").textContent = remote
+      ? "Remote is selected, so Launch/Stop/Restart for this laptop's engine are disabled — the remote box is started/stopped at the provider. Update UI / restart dashboard (under the Update button) still works and does not touch the remote box."
+      : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard lives right under the Update button above.";
+    return e;
+  }catch(err){
+    $("engineStatus").textContent="Engine status unavailable: "+err.message+" — the studio still works; check the engine in Admin when you want to generate.";
+    $("engineMini").textContent="Engine: unavailable";
+  }
+}
+async function engineAction(action){
+  if(engineMode==="remote"){ $("status").textContent="Remote engine is selected: the remote box is started/stopped at the provider. Switch to Local in Admin to control this laptop's engine."; return; }
+  if(action==="stop" && !confirm("Stop the ComfyUI engine? Any generation in progress will be interrupted. The dashboard stays open.")) return;
+  if(action==="restart" && !confirm("Restart the ComfyUI engine? Any generation in progress will be interrupted.")) return;
+  ["engineLaunch","engineStop","engineRestart"].forEach(id=>$(id).disabled=true);
+  $("engineStatus").textContent = action==="launch" ? "Launching engine…" : action==="stop" ? "Stopping engine…" : "Restarting engine…";
+  try{
+    const r=await api("/api/engine/"+action,{method:"POST",body:"{}"});
+    $("status").textContent=r.message||"";
+  }catch(e){ $("status").textContent=e.message; }
+  // Poll until it settles (launch/restart can take a minute).
+  for(let i=0;i<40;i++){
+    const e=await refreshEngine();
+    if(!e || e.status!=="starting") break;
+    await new Promise(res=>setTimeout(res,3000));
+  }
+  await refreshEngine();
+}
+$("engineToggleBtn").onclick=()=>toggleEngineMode();
+$("engineModeLocal").onclick=()=>saveEngineMode("local");
+$("engineModeRemote").onclick=()=>saveEngineMode("remote");
+$("engineModeSave").onclick=()=>saveEngineMode(engineMode);
+$("engineTest").onclick=async()=>{
+  $("engineModeResult").textContent="Testing connection…";
+  try{
+    const r=await api("/api/engine/test",{method:"POST",timeoutMs:12000,body:JSON.stringify({remote_url:$("remoteComfyUrl").value.trim()})});
+    $("engineModeResult").textContent=(r.message||"Connected.")+(r.warning?" "+r.warning:"");
+  }catch(err){ $("engineModeResult").textContent=err.message; }
+};
+$("remoteBalanceSet").onclick=async()=>{
+  const balance=Number($("remoteBalanceInput").value);
+  if($("remoteBalanceInput").value.trim()==="" || !isFinite(balance) || balance<0){
+    $("remoteBalanceDisplay").textContent="Enter your current remote balance as a number first, for example 25 or 25.50.";
+    return;
+  }
+  try{
+    const r=await api("/api/engine/balance",{method:"POST",body:JSON.stringify({
+      balance, storage_monthly:Number($("remoteStorageMonthly").value||7)})});
+    applyEngineModeUI(r);
+    $("status").textContent=r.message||"Remote balance set.";
+    $("engineModeResult").textContent=r.message||"Remote balance set.";
+  }catch(err){ $("remoteBalanceDisplay").textContent=err.message; $("status").textContent=err.message; }
+};
+$("usageSaveRates").onclick=async()=>{
+  try{ await postUsage({action:"save_rates",categories:collectUsageCategories()}); }
+  catch(err){ $("status").textContent=err.message; $("engineModeResult").textContent=err.message; }
+};
+$("usageAddCustom").onclick=async()=>{
+  const name=$("usageCustomName").value.trim();
+  if(!name){ $("status").textContent="Name the custom category first, for example Music."; return; }
+  const rateRaw=$("usageCustomRate").value.trim();
+  try{
+    await postUsage({action:"save_rates",categories:collectUsageCategories(
+      {name, rate:rateRaw===""?null:Number(rateRaw)})});
+    $("usageCustomName").value=""; $("usageCustomRate").value="";
+  }catch(err){ $("status").textContent=err.message; }
+};
+$("usageLogBtn").onclick=async()=>{
+  const minutes=Number($("usageLogMinutes").value);
+  if(!isFinite(minutes)||minutes<=0){ $("status").textContent="Enter how many minutes to log first."; return; }
+  try{
+    await postUsage({action:"log",category:$("usageLogCategory").value,minutes});
+    $("usageLogMinutes").value="";
+  }catch(err){ $("status").textContent=err.message; }
+};
+setInterval(updateCostTicker,1000);
+$("engineLaunch").onclick=()=>engineAction("launch");
+$("engineStop").onclick=()=>engineAction("stop");
+$("engineRestart").onclick=()=>engineAction("restart");
+$("dashboardRestart").onclick=async()=>{
+  if(!confirm("Restart the dashboard now? Its black window will close and reopen, and this page will reload itself. ComfyUI keeps running. Use this after installing an update.")) return;
+  $("dashboardRestart").disabled=true;
+  $("status").textContent="Restarting dashboard… waiting for the new one to come up, then this page reloads itself.";
+  try{ await api("/api/dashboard/restart",{method:"POST",body:"{}"}); }catch(e){ /* server exits mid-reply; expected */ }
+  // Wait for the old server to go away, then for the new one to answer.
+  await new Promise(res=>setTimeout(res,2500));
+  for(let i=0;i<60;i++){
+    try{
+      const r=await fetch("/api/state",{cache:"no-store"});
+      if(r.ok){ location.reload(); return; }
+    }catch(e){ /* still restarting */ }
+    await new Promise(res=>setTimeout(res,1000));
+  }
+  $("status").textContent="Dashboard has not come back yet. Check for a new black window; if none appeared, double-click start_prototype.bat in the prototype folder, then refresh.";
+  $("dashboardRestart").disabled=false;
+};
+setInterval(()=>{ if(!document.hidden) refreshEngine(); }, 8000);
+
+const SIZE_PRESETS={
+ native:{portrait:[832,1216],portrait34:[864,1152],square:[1024,1024],landscape:[1216,832],wide:[1344,768],tall:[768,1344]},
+ large:{portrait:[1088,1600],portrait34:[1152,1536],square:[1408,1408],landscape:[1600,1088],wide:[1920,1080],tall:[1080,1920]},
+ xl:{portrait:[1440,2160],portrait34:[1536,2048],square:[1920,1920],landscape:[2160,1440],wide:[2560,1440],tall:[1440,2560]},
+ uhd:{portrait:[2160,3240],portrait34:[2432,3240],square:[2880,2880],landscape:[3240,2160],wide:[3840,2160],tall:[2160,3840]}};
+function currentSize(){ return SIZE_PRESETS[$("resolution").value][$("format").value]; }
+function updateSizeNote(){
+  const [w,h]=currentSize(); const mp=(w*h/1e6).toFixed(1);
+  const warn=$("resolution").value==="native" ? "SDXL's home turf: best anatomy/composition, fastest." :
+    $("resolution").value==="large" ? "Direct generation above native size: slower, watch for repeated limbs/composition oddities." :
+    $("resolution").value==="xl" ? "1440p-class direct generation: much slower on 6 GB, quality may degrade despite more pixels." :
+    "4K-class direct generation: experimental on 6 GB — may run out of VRAM or take very long. Upscaling a native image is usually better.";
+  $("sizeNote").textContent=`${w}×${h} · ${mp} megapixels. ${warn}`;
+}
+$("format").onchange=updateSizeNote; $("resolution").onchange=updateSizeNote; updateSizeNote();
+
+let continuousRunning = false;
+// Mirrors POSE_VARIETY in app.py (server appends the phrase per image;
+// this copy only names the current pose in batch status lines).
+const POSE_VARIETY = ["arms relaxed at sides","hands in pockets",
+  "holding a coffee cup","arms crossed","one hand on hip",
+  "walking toward the camera","leaning against a wall","sitting relaxed"];
+function generatePayload(blendPayload, seedValue, poseIndex=0){
+  return {
+    prompt: promptText(),
+    negative: $("negative").value
+      + ($("detailMode").checked ? ", crossed eyes, lazy eye, mismatched eyes, deformed pupils, fused teeth, crooked teeth, too many teeth, deformed hands, fused fingers, missing fingers, extra arms, extra hands, duplicate limbs, extra limbs, hands covering face, hands obscuring face, blurry eyes" : "")
+      + ($("handsAway").checked ? ", hands covering face, hands on face, hat covering face, hair covering face, obscured face" : ""),
+    seed: seedValue,
+    character:{id:loadedCharacterId, name:$("name").value, age:$("age").value, spec, presets, personality:$("personality").value, backstory:$("backstory").value, setting:{scene:$("scene").value.trim()}},
+    reference_id:blendPayload?null:referenceId,
+    identity_strength:Number($("identityStrength").value)/100,
+    crop_identity_reference:$("cropIdentity").checked,
+    hands_away_from_face:$("handsAway").checked,
+    vary_pose:$("varyPose").checked,
+    pose_index:poseIndex,
+    blend:blendPayload, format:$("format").value, resolution:$("resolution").value,
+    auto_refine_passes:Number($("autoRefine").value),
+    quality:$("qualityMode").value
+  };
+}
+async function stopContinuousGeneration(reason){
+  try{
+    const r = await api("/api/generate/stop",{method:"POST",body:"{}"});
+    $("status").textContent = (reason ? reason + " " : "") + (r.message || "Stopping…");
+  }catch(e){ $("status").textContent = "Stop failed: " + e.message; }
+}
+async function runContinuous(blendPayload=null){
+  const btn=$("generate"); btn.disabled=true; $("generateBlend").disabled=true; $("generateBlendU").disabled=true;
+  const seedRaw = $("seed").value.trim();
+  const [pw,ph]=currentSize();
+  $("progressGallery").innerHTML = `
+    <div class="placeholder" id="ph-cont" style="aspect-ratio:${pw}/${ph}">
+      <div class="spinner"></div>
+      <div><b>Continuous generation</b><div class="mut ph-phase">Starting…</div></div>
+      <div class="big ph-pct">0%</div>
+      <div class="barWrap"><div class="bar ph-bar"></div></div>
+      <div class="mut ph-time">0 generated so far</div>
+    </div>`;
+  try{
+    const r = await api("/api/generate/continuous",{method:"POST",
+      body:JSON.stringify(generatePayload(blendPayload, seedRaw===""?null:parseInt(seedRaw,10)))});
+    continuousRunning = true;
+    $("stopContinuous").style.display = "";
+    $("continuousStatus").style.display = "";
+    $("continuousStatus").textContent = "Continuous: 0 generated" +
+      (Number($("autoRefine").value) ? ` · auto-refine ${$("autoRefine").value} pass(es) per image` : "") +
+      ` · Quality ${$("qualityMode").value}. Press Stop, or change the Candidates dropdown, to end after the current image.` +
+      (seedRaw==="" ? " Fresh random seed each image." : ` Seed counts up from ${seedRaw} each round.`);
+    $("status").textContent = r.message || "Continuous generation running…";
+  }catch(e){
+    $("status").textContent = e.message;
+    $("progressGallery").innerHTML = "";
+    btn.disabled=false; $("generateBlend").disabled=false; $("generateBlendU").disabled=false;
+    return;
+  }
+  let lastGenerated = 0;
+  const poller = setInterval(async()=>{
+    try{
+      const pr = await api("/api/progress");
+      const cont = pr.continuous || {};
+      const card = $("ph-cont");
+      if(card){
+        const max=pr.max||0, val=pr.value||0;
+        const pct=max?Math.min(100,Math.round(val/max*100)):0;
+        const bar=card.querySelector(".ph-bar"); if(bar) bar.style.width=pct+"%";
+        const pctEl=card.querySelector(".ph-pct"); if(pctEl) pctEl.textContent=pct+"%";
+        const phase=card.querySelector(".ph-phase");
+        if(phase) phase.textContent =
+          pr.phase==="sampling" ? `Rendering step ${val} of ${max}` :
+          pr.phase==="queued" ? "Queued in ComfyUI…" :
+          pr.phase==="working" ? "Working (loading model / decoding)…" :
+          pr.phase==="refining" ? "Auto-refining…" : "Rendering…";
+        const t=card.querySelector(".ph-time");
+        if(t) t.textContent = `${cont.generated||0} generated so far` +
+          (cont.phase && cont.phase!=="generating" ? ` · now ${cont.phase}` : "");
+      }
+      $("continuousStatus").textContent =
+        `Continuous: ${cont.generated||0} generated` +
+        (cont.phase && cont.running ? ` · now ${cont.phase}` : "") +
+        (cont.pose ? ` · pose: ${cont.pose}` : "") +
+        (cont.auto_refine_passes ? ` · auto-refine ${cont.auto_refine_passes} pass(es) each` : "") +
+        (cont.quality ? ` · Quality ${cont.quality}` : "") +
+        `${cont.stop_requested?" — stopping after the current image…":""}. Press Stop, or change the Candidates dropdown, to end after the current image.`;
+      if((cont.generated||0) !== lastGenerated){
+        lastGenerated = cont.generated||0;
+        currentTab = "gallery"; currentPage = 1;
+        await refreshGallery();
+      }
+      if(!cont.running){
+        clearInterval(poller);
+        continuousRunning = false;
+        $("stopContinuous").style.display = "none";
+        $("progressGallery").innerHTML = "";
+        btn.disabled=false; $("generateBlend").disabled=false; $("generateBlendU").disabled=false;
+        currentTab = "gallery"; currentPage = 1; await refreshGallery();
+        $("continuousStatus").textContent =
+          `Continuous stopped: ${cont.generated||0} image${(cont.generated||0)===1?"":"s"} generated.` +
+          (cont.error ? " Stopped by an error: " + cont.error : "");
+        $("status").textContent = cont.error
+          ? "Continuous generation stopped by an error: " + cont.error
+          : `Continuous generation stopped. ${cont.generated||0} image(s) are in the Gallery tab.`;
+      }
+    }catch(e){ /* progress is best-effort; keep polling */ }
+  }, 1000);
+}
+async function runGenerate(blendPayload=null){
+  if($("count").value === "continuous"){ return runContinuous(blendPayload); }
+  const btn=$("generate"); btn.disabled=true; $("generateBlend").disabled=true; $("generateBlendU").disabled=true;
+  const count=parseInt($("count").value,10);
+  const started=Date.now();
+  // Temporary filler cards, one per candidate, shown immediately.
+  const [pw,ph]=currentSize();
+  $("progressGallery").innerHTML = Array.from({length:count},(_,i)=>`
+    <div class="placeholder" id="ph-${i+1}" style="aspect-ratio:${pw}/${ph}">
+      <div class="spinner"></div>
+      <div><b>Candidate ${i+1} of ${count}</b><div class="mut ph-phase">${i===0?"Starting…":"Waiting in queue"}</div></div>
+      <div class="big ph-pct">${i===0?"0%":"—"}</div>
+      <div class="barWrap"><div class="bar ph-bar"></div></div>
+      <div class="mut ph-time">0s elapsed</div>
+    </div>`).join("");
+  const timer=setInterval(()=>{
+    const secs=Math.round((Date.now()-started)/1000);
+    document.querySelectorAll(".placeholder:not(.done):not(.error) .ph-time")
+      .forEach(el=>el.textContent=secs+"s elapsed");
+  },1000);
+  let current=1;
+  const poller=setInterval(async()=>{
+    try{
+      const pr=await api("/api/progress");
+      const card=$("ph-"+current); if(!card) return;
+      const max=pr.max||0, val=pr.value||0;
+      const pct=max?Math.min(100,Math.round(val/max*100)):0;
+      card.querySelector(".ph-bar").style.width=pct+"%";
+      card.querySelector(".ph-pct").textContent=pct+"%";
+      card.querySelector(".ph-phase").textContent =
+        pr.phase==="sampling" ? `Rendering step ${val} of ${max}` :
+        pr.phase==="queued" ? "Queued in ComfyUI…" :
+        pr.phase==="working" ? "Working (loading model / decoding)…" :
+        pr.phase==="refining" ? "Auto-refining…" : "Rendering…";
+    }catch(e){ /* progress is best-effort */ }
+  },600);
+  try{
+    for(let n=1;n<=count;n++){
+      current=n;
+      const card=$("ph-"+n);
+      if(card){ card.querySelector(".ph-phase").textContent="Starting…";
+                card.querySelector(".ph-pct").textContent="0%"; }
+      $("status").textContent = `Generating ${n} of ${count} in ${mode} mode${blendPayload?" with two-reference blend":referenceId?" with identity reference":""}${Number($("autoRefine").value)?" + auto-refine":""} · Quality ${$("qualityMode").value}${$("varyPose").checked?` · pose: ${POSE_VARIETY[(n-1)%POSE_VARIETY.length]}`:""}…`;
+      const seed = $("seed").value.trim();
+      const data = await api("/api/generate",{method:"POST",
+        body:JSON.stringify(generatePayload(blendPayload, seed===""?null:parseInt(seed,10)+(n-1), n-1))});
+      if(card){
+        card.classList.add("done");
+        card.innerHTML = data.item?.file
+          ? `<img src="/images/${data.item.file}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:12px">`
+          : `<div class="big">Done</div>`;
+        card.style.padding="0"; card.style.overflow="hidden";
+      }
+      await refreshGallery();
+    }
+    currentTab = "gallery"; currentPage = 1; await refreshGallery();
+    $("status").textContent = "Done. The finished image(s) are in the Gallery tab below.";
+    setTimeout(()=>{ $("progressGallery").innerHTML=""; }, 4000);
+  }catch(e){
+    const card=$("ph-"+current);
+    if(card){ card.classList.add("error");
+      card.querySelector(".ph-phase").textContent="Failed — see status below";
+      const sp=card.querySelector(".spinner"); if(sp) sp.remove(); }
+    $("status").textContent = e.message;
+  }
+  clearInterval(timer); clearInterval(poller);
+  btn.disabled=false; $("generateBlend").disabled=false; $("generateBlendU").disabled=false;
+}
+$("generate").onclick = () => runGenerate(null);
+$("stopContinuous").onclick = () => stopContinuousGeneration();
+$("count").onchange = () => {
+  if(continuousRunning && $("count").value !== "continuous")
+    stopContinuousGeneration("Candidates changed away from Continuous.");
+};
+function startBlend(){
+  if(!blendA || !blendB){ $("status").textContent = "Pick Blend A and Blend B in the gallery first, then Generate blend."; return; }
+  if(blendA.id === blendB.id){ $("status").textContent = "Pick two different images to blend."; return; }
+  runGenerate({a_id:blendA.id, b_id:blendB.id,
+    a_weight:Number($("blendAWeight").value)/100,
+    b_weight:Number($("blendBWeight").value)/100});
+}
+$("generateBlend").onclick = startBlend;
+$("generateBlendU").onclick = startBlend;
+
+
+let updateInfo=null;
+function renderUpdate(u){
+  if(!u) return; updateInfo=u;
+  if(u.repo) $("updateRepo").value=u.repo;
+  $("autoUpdateStable").checked=!!u.auto_update_stable;
+  const badge=$("versionBadge"), alert=$("updateAlert");
+  if(u.available && u.latest_version){
+    alert.style.display="inline-flex";
+    badge.classList.add("updateAvailable");
+    badge.title=`New version v${u.latest_version} available — click to update`;
+    $("updateInstallBtn").style.display="";
+    $("updateInstallBtn").textContent=`Download & install v${u.latest_version}`;
+    $("updateStatus").textContent=`New version v${u.latest_version} available${u.prerelease?" (prerelease)":""}. `+(u.notes?u.notes.slice(0,600):"")+(u.html_url?` Release: ${u.html_url}`:"");
+  }else{
+    alert.style.display="none";
+    badge.classList.remove("updateAvailable");
+    badge.title="Omnius Studio version";
+    $("updateInstallBtn").style.display="none";
+    $("updateStatus").textContent=u.installed_version
+      ? `v${u.installed_version} installed — restart the dashboard (Update UI below) to run it.`
+      : u.error ? u.error
+      : u.checked_at ? `You're up to date (v${u.current_version}).`
+      : "Not checked yet this session.";
+  }
+}
+async function checkUpdates(force){
+  try{ renderUpdate(await api("/api/update/check"+(force?"?force=1":""),{timeoutMs:15000})); }
+  catch(e){ $("updateStatus").textContent="Could not check for updates: "+e.message; }
+}
+$("versionBadge").onclick=()=>{
+  if(updateInfo && updateInfo.available){
+    setSection("admin");
+    $("updateStatus").scrollIntoView({behavior:"smooth",block:"center"});
+  }
+};
+$("updateCheckBtn").onclick=()=>checkUpdates(true);
+$("updateRepoSave").onclick=async()=>{
+  try{ renderUpdate(await api("/api/update/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({repo:$("updateRepo").value})})); $("status").textContent="Update repository saved."; checkUpdates(true); }
+  catch(e){ $("status").textContent="Could not save repository: "+e.message; }
+};
+$("autoUpdateStable").onchange=async()=>{
+  try{ renderUpdate(await api("/api/update/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({auto_update_stable:$("autoUpdateStable").checked})})); $("status").textContent=$("autoUpdateStable").checked?"Automatic stable updates on — they install only while idle, never during generation.":"Automatic updates off."; }
+  catch(e){ $("status").textContent="Could not save automatic-update setting: "+e.message; }
+};
+$("updateInstallBtn").onclick=async()=>{
+  const install=async(confirm)=>api("/api/update/install-latest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm}),timeoutMs:180000});
+  try{
+    let r;
+    try{ r=await install(false); }
+    catch(e){
+      if(e.data && e.data.needs_confirmation){
+        if(!confirm(e.data.message)) { $("status").textContent="Update cancelled — still running v"+PAGE_VERSION+"."; return; }
+        r=await install(true);
+      } else throw e;
+    }
+    $("status").textContent=r.message||"Update installed. Restart the dashboard to run it.";
+    renderUpdate(r);
+  }catch(e){ $("status").textContent="Update failed: "+e.message; }
+};
+
+(async()=>{
+  // Each init step is isolated: one failure must never kill the page or the tabs.
+  const step = (name, fn) => { try{ const r = fn(); if(r && r.catch) r.catch(e=>console.warn(name, e)); }
+                                catch(e){ console.warn(name, e); } };
+  step("presets", ()=>randomizePresets(true));
+  step("reroll", ()=>reroll());
+  step("section", ()=>{ setEditMode("image"); setSection("characters"); syncDupFields(false); });
+  let s=null;
+  for(let attempt=0; attempt<5 && !s; attempt++){
+    try{ s=await api("/api/state",{timeoutMs:4000}); }
+    catch(e){ await new Promise(res=>setTimeout(res,800)); }
+  }
+  if(!s){
+    $("status").textContent = "Could not reach the dashboard server. If its black window closed, double-click start_prototype.bat in the prototype folder, then refresh this page.";
+  }else{
+    mode=s.mode;
+    if(typeof s.keeper_folder === "string") $("keeperFolder").value = s.keeper_folder;
+    if(s.quality && $("qualityMode")) $("qualityMode").value = s.quality;
+    if(s.engine) step("engineMode", ()=>applyEngineModeUI(s.engine));
+    $("versionBadgeText").textContent="v"+(s.version||"?");
+    const ab=$("adminVersionBadge"); if(ab) ab.textContent="v"+(s.version||"?");
+    document.querySelectorAll(".versionFooterText").forEach(el=>el.textContent="v"+(s.version||"?"));
+    step("modeUI", ()=>updateModeUI());
+    if(s.version && s.version !== PAGE_VERSION){
+      const b=$("versionBanner");
+      b.style.display="block";
+      b.innerHTML = `<b>Version mismatch:</b> this page is v${PAGE_VERSION} but the running dashboard is v${esc(s.version)}. ` +
+        `The update was applied but the dashboard was not restarted. Fix: close the dashboard's black window, ` +
+        `double-click <b>start_prototype.bat</b> in the prototype folder, then refresh this page. ` +
+        `(Admin → “Update UI / restart dashboard” also works when the page responds.)`;
+    }
+    $("status").textContent=`Prototype v${s.version||"?"} · Checkpoint: ${s.checkpoint} · ${s.width}x${s.height} · ${s.steps} steps · CFG ${s.cfg}`;
+    try{
+      const h=await api("/api/health",{timeoutMs:8000});
+      $("status").textContent += " · ComfyUI reachable.";
+      $("status").textContent += h.identity==="ready"
+        ? " · Identity add-on: ready."
+        : " · Identity add-on: not loaded yet — normal generation works, but \"Use this person\" needs the IPAdapter install plus a ComfyUI restart, then refresh.";
+    }catch(e){
+      $("status").textContent += s.engine && s.engine.mode==="remote" ? " · Remote engine unreachable — check the rented box, ComfyUI there, and the tunnel in Admin, or switch back to Local." : " · Engine is off — that's fine: browse characters, gallery, and settings now; launch the engine in the Admin tab when you want to generate.";
+      $("engineMini").textContent = "Engine: " + (s.engine && s.engine.mode==="remote" ? "Remote stopped" : "Local stopped");
+    }
+  }
+  step("gallery", ()=>refreshGallery());
+  step("characters", ()=>refreshCharacters());
+  step("engine", ()=>refreshEngine());
+  step("blend", ()=>renderBlend());
+  step("knowledge", ()=>refreshKnowledge());
+  step("adminSearch", ()=>adminSearch());
+  if(s && s.update) step("updateRender", ()=>renderUpdate(s.update));
+  step("updateCheck", ()=>checkUpdates(false));
+  step("inpaintEditor", ()=>initInpaintEditor());
+})();
+</script>
+</body>
+</html>

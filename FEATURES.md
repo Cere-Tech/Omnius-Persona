@@ -1,0 +1,902 @@
+# Omnius Studio — features, in plain English
+
+**Omnius Studio** is the name of this tool (the studio UI for the
+Omnius character system).
+
+> **Living document — how to maintain it.** The body of this file
+> always describes the **most current** version of the tool: when a
+> feature changes, rewrite its section in place at the top/body so a
+> new reader sees today's truth first, never a stack of outdated
+> notes. Separately, the **Change log at the very end** records, for
+> each version, **what changed, how it works, why it was made (when
+> applicable), and when** — so anyone can see the progress made in
+> each release. Every significant change updates both: current info
+> up top, a new dated entry at the end, and the version/date stamp
+> below. This file is the basis for release notes and public
+> documentation (GitHub and elsewhere); keep it accurate and honest,
+> limitations included.
+>
+> **Version described: 0.20.0**
+> **Release-file rule:** every release zip filename carries its
+> version — `omnius-studio-v<version>.zip` (renamed from
+> `local-photoreal-prototype-v<version>.zip` at v0.19.5, now that the
+> studio has its name) — so downloads from different days can always
+> be told apart.
+> **Last updated: 2026-12-19**
+
+## License
+
+Omnius Studio is **MIT-licensed** (copyright CereTech, 2026; see the
+`LICENSE` file): use it, modify it, share it, even sell it — just keep
+the copyright notice. Chris chose MIT on 2026-12-19 over Apache 2.0,
+copyleft (GPL/AGPL), MPL, and source-available options because maximum
+freedom and frictionless adoption fit the project's unbreakable
+open-source commitment and its goal of becoming a standard others build
+on. Note the license covers this studio's code and docs; AI models you
+plug into it keep their own licenses.
+
+## The idea in one paragraph
+
+This is a private studio for creating fictional adult characters (always
+21 or older, never based on real people) and generating photorealistic
+images of them on your own computer. Unlike subscription websites where
+your characters live on someone else's server and disappear if you stop
+paying, here **you own everything**: the character, her photos, her
+personality notes, and her knowledge files all sit in a folder on your
+machine, and any character can be exported as a single portable package
+file you can back up, move, or share. The studio is deliberately
+*model-agnostic*: the image-making engine is a separate program
+(ComfyUI) running a community image model, so when a better model comes
+along you swap the engine, not your characters. Your characters outlive
+every model.
+
+## The screen at a glance
+
+Five tabs across the top left: **Characters**, **Generate**, **Edit**,
+**Upload**, and **Admin**. Controls live on the left; the big area on
+the right shows whatever that tab works with (character cards, the
+image gallery, or account results). The header always shows the engine
+status, the current version, a **Local Enabled / Remote Enabled**
+button that flips the image engine between this laptop and a rented
+box, and the SFW/adult switch (see below), so those are reachable
+from anywhere. A status line tells you in plain
+words what is happening or what went wrong.
+
+---
+
+## Core concepts (used everywhere)
+
+### The SFW switch and PIN
+
+**What it is:** one switch that flips the whole studio between adult
+mode and safe-for-work mode. Press the button in the header, **Alt+S**,
+or the backtick key (`` ` ``) to go SFW instantly.
+
+**What it's for:** someone walks in, or you want to show a friend the
+studio, without adult imagery on screen.
+
+**How it works:** this is not just hiding pictures in the page — the
+studio's own server enforces it. In SFW mode, adult-flagged images
+vanish from every gallery tab, search result, and character card; even
+typing an adult image's direct address returns "not allowed." New
+images generated in SFW mode are forced fully-clothed, explicit words
+are blocked, and adult images can't be used as references, exported, or
+copied to the keeper folder. Switching *back* to adult mode requires a
+PIN (default `2468` — change it; it's stored in `config.json`).
+Separately, in **both** modes, anything suggesting a minor or an
+age-ambiguous character is blocked outright. Characters are fictional
+adults, 21+, full stop.
+
+Every image also carries its own **SFW/NSFW flag** (the eye pill in its
+top-right corner; click to flip). New images are flagged with the mode
+they were made in. The flag is what SFW mode filters on, so flagging
+honestly is what makes the switch trustworthy.
+
+### Identity — keeping the same person across images
+
+**What it is:** the hardest problem in character image generation:
+making image #50 recognizably the *same person* as image #1.
+
+**How it works here, in layers:**
+
+1. **Written description (face spec + presets).** Each character has a
+   detailed written description — face shape, eyes, nose, lips, a
+   distinctive trait (a scar, a tooth gap, a crooked smile), hair, skin,
+   body type, and more. **Reroll** shuffles it until a face feels
+   distinct; **Lock** freezes it. This fights the "every new character
+   has the same face" problem, but a description alone drifts — the
+   model re-interprets it a little differently each time.
+2. **Pixel reference ("Use this person").** Pick a photo you like and
+   the studio shows that actual image to the model as a reference
+   (using an add-on called IPAdapter). This is much stronger than words
+   alone. A **strength slider** (shown as a percentage) controls how
+   hard it holds on: **70–85% is the quality sweet spot**; 90–100%
+   matches harder but looks softer and sometimes *less* like her,
+   because the reference is a compressed summary of a face, not the
+   face itself. That trade-off is real and worth knowing.
+3. **Face-crop reference (on by default).** Only the head-and-shoulders
+   region of your reference photo is shown to the model. Feeding it a
+   full-body photo drags the whole pose and composition into every new
+   scene — the classic symptom is hands, hats, or hair constantly
+   covering her face. Cropping fixes most of that. Turn it off only for
+   already-tight face close-ups.
+4. **Blending** (see Upload/Edit): two reference photos at once, mixed
+   at strengths you choose, to create someone new who is neither.
+
+**Honest limitation:** identity here is good, not perfect. Faces drift
+some, especially at full-body distance where the face is few pixels.
+The long-term answer is a small per-character training file (a "LoRA")
+made on a bigger rented machine; the character record already has
+fields reserved for it. Until then: best frontal reference photo,
+waist-up framing, 70–85% strength, and the Detail pass (below).
+
+### Quality modes — trading speed for polish
+
+**What it is:** a **Quality** selector in Generate: **Standard**,
+**High**, or **Max**.
+
+**How it works:** image models build a picture in steps, like a
+photograph developing. More steps = more chances to settle anatomy,
+skin, and texture before committing. Standard (28 steps) is the
+everyday recipe. High (40 steps) takes about 1.4× as long. Max
+(50 steps) takes about 1.8× and automatically adds a **Detail
+face + hands** repair pass (below) when that add-on is installed. The
+choice is remembered between sessions and applies to batches, blends,
+and Continuous mode too.
+
+**Honest ranking of what actually improves images**, learned the hard
+way: (1) the auto-refine and Detail second passes change the image
+most; (2) more steps polish what's there; (3) resolution — generating
+at **Large (~2 megapixels)** is the sweet spot. Generating directly at
+XL or 4K often *warps* anatomy and backgrounds despite more pixels,
+because the model was trained around 1 megapixel. The winning recipe
+is: generate Large → refine → upscale the keepers.
+
+**The anatomy lottery:** even on Max, hands and limbs occasionally come
+out wrong — extra arms, fused fingers, a hand growing from a chest.
+Quality settings and built-in "anatomy guard" wording cut the rate a
+lot; nothing on this class of model eliminates it. The intended
+workflow is to generate plenty, delete the mutants (multi-select
+delete), and keep the stunners (keeper folder). Newer model families
+on bigger hardware are much better at this, which is what the
+Local/Remote switch (below) is for.
+
+### Second passes: Refine, Detail, Upscale
+
+Every gallery image can be improved after the fact. Each pass creates a
+**new** image; the original is never touched.
+
+- **Refine (light 25% / strong 45%)** — re-renders the whole image
+  gently, repairing artifacts, skin, and texture while keeping the
+  composition and identity. Two strong refines in a row is a proven
+  "keeper recipe." Too many passes eventually drift or over-smooth.
+- **Auto-refine** — a setting (None / 1 light pass / 2 light passes)
+  that runs refine automatically on every new image, including
+  Continuous mode. Each pass roughly doubles per-image time and is
+  worth it.
+- **Detail face + hands** — a targeted repair: software finds the face
+  and hands in the picture, zooms into each, re-renders just those
+  regions (eyes, teeth, fingers), and blends them back. Needs a
+  one-time add-on install; the status line says whether it's ready.
+- **Upscale 2× / 4×** — AI-enlarges a finished image, inventing
+  plausible detail. Upscale *after* refining; refining an already-huge
+  image can run out of memory.
+
+### Continuous generation
+
+**What it is:** the **Candidates** dropdown (how many images to make)
+goes 1, 2, 4, 6, 8, 10, 12 — and then **Continuous**.
+
+**How it works:** Continuous makes one image at a time, forever, with
+your current settings (quality, auto-refine, identity, pose variety —
+everything), until you press the red **Stop** button or change the
+dropdown. Each finished image lands in the gallery as it completes,
+with a running counter and a status line showing what phase it's in
+(generating, auto-refining, detailing, which pose). A blank seed means
+a fresh random start each time; a pinned seed counts up by one. The
+loop runs in the studio itself, so closing the browser tab doesn't
+orphan it. Flipping the SFW switch mid-run applies from the next
+image.
+
+**Warning:** there is deliberately no count cap. On your own laptop
+that just means electricity; on a rented remote engine it also means
+money until you stop it.
+
+### The keeper folder
+
+**What it is:** a folder on your hard drive (set in Admin, e.g.
+`Documents\CharacterKeepers`) for your best images.
+
+**How it works:** tick images in the gallery and press **Copy selected
+to keeper folder**, or use **Copy to keepers** on one image. Files are
+*copied* with readable names — originals stay in the gallery. Point
+the folder somewhere backed up (a synced folder, a second drive) and
+your stunners survive anything that happens to the studio or the
+laptop. SFW mode refuses to copy adult-flagged images.
+
+### Character packages — portable, ownable characters
+
+**What it is:** every character can be exported as one file,
+`<name>.character.zip`, and imported back — here or, in principle, into
+any other tool that speaks the format. The format is openly documented
+(`docs/portable-character-format.md` in the repo) on purpose: the goal
+is a standard, like MP3 for music, so your work is never hostage to one
+website.
+
+**What's inside:** a manifest (name, age, appearance presets, face
+spec, personality, backstory, likes/dislikes, owner), her portrait and
+identity reference photo (each labeled SFW or NSFW), and her knowledge
+files. Importing always creates a **new** character — it never
+overwrites an existing one — and validates everything first (age 21+,
+file types, sizes, no sneaky paths inside the zip). In SFW mode,
+exporting a character whose portrait is adult-flagged is refused.
+
+**Current limitation:** a package carries one portrait/reference pair,
+not her whole gallery. Carrying a small gallery set is a planned
+format upgrade.
+
+### Knowledge files
+
+**What it is:** documents attached to a character — a guidebook, lore
+notes, a songwriting manual, anything in text form (.txt, .md, .csv,
+.json, up to 20 MB each).
+
+**What it's for:** today, they're stored with her, searchable, and
+travel inside her package. When chat arrives, they're how she'll know
+things no settings field could hold: the studio will look up the
+relevant passages per conversation instead of cramming everything into
+one limited memory box. (PDF support is planned; convert to text for
+now.)
+
+### Owners, user search, and the account view
+
+**What it is:** every character and image records an **owner**
+(username + user ID). Right now there's one user — everything is owned
+by `admin` — but the plumbing is real, not a mockup.
+
+**How it works:** the **user search** at the top of Characters,
+Generate, and Admin finds accounts, characters, and images by owner.
+Results appear on the right with buttons to view the account, browse
+its characters, or browse its images. In Admin, clicking an account
+opens its **detail view**: counts, character list, recent images. This
+is preparation for a future multi-user website — moderation lookup ("show
+me everything this user made") and account management will grow from
+here. Account editing is a disabled placeholder for now. SFW mode
+filters all search results, as everywhere.
+
+### Local / Remote engine
+
+**What it is:** the image-making engine (ComfyUI + model) can run on
+**this computer (Local)** or on a **rented bigger machine (Remote)**.
+The **Local Enabled / Remote Enabled** button in the header (just left
+of the SFW switch) flips between them from any tab, and the toggle in
+Admin does the same — the two always agree. Switching *to* Remote asks
+first, with a billing reminder: a rented box is billed for as long as
+it runs, and switching back to Local does not stop it — only stopping
+it at the provider does. Switching back to Local is immediate, no
+questions asked. Characters, gallery, and every
+button stay exactly the same — only the address jobs are sent to
+changes. Finished images download back into your local gallery.
+
+**What it's for:** a laptop GPU (this studio was built and tuned on
+6 GB of video memory) runs today's model well, but newer, better model
+families and video need 16–24 GB. Renting that by the hour for a
+session — generate a batch, stop the box — is far cheaper than buying
+it. Remote is also where instruction-based editing ("add a hat" in
+words, no painting), character training files, and eventually video
+will live.
+
+**How it works, plainly:** rent the box, start the engine there, open
+a private tunnel from your laptop to it (the engine has no login of
+its own, so it must never face the open internet), paste the tunnel
+address into Admin, test the connection, flip to Remote. A **cost
+ticker** shows elapsed time × your hourly rate as a reminder — it does
+not stop the box or the billing; stopping at the provider is on you.
+The **remote balance tracker** in Admin goes one step further: type in
+your current provider balance (and your storage cost per month, $7 by
+default) and press **Set balance**, and the studio shows an **estimated
+balance** counting down live — minus remote GPU usage since you set it,
+minus storage, which accrues even in Local mode because parked models
+keep costing a little. Under $5 it warns you; below $0 it warns louder.
+It is an estimate only — the provider's balance is the truth — and
+setting the balance again any time (after topping up, or to correct
+drift) reconciles it.
+The **Usage & rates** panel under it breaks that usage down by kind of
+work — **Image generation, Video, Chat, Voice, 3D, Other / idle**, plus
+custom categories you add — each with its own editable **$/hr rate**
+(blank means "use the engine hourly rate"). Image jobs (generate,
+refine, detail, upscale, edit region, blend, Continuous) bank their
+remote time automatically as Image generation; remote time outside a
+job banks as Other / idle, so every remote minute is counted exactly
+once. Video/chat/voice/3D/custom time can be **logged by hand** in
+minutes until those features bank their own. Each row shows time spent
+(minutes/hours/days) and estimated past cost; the summary shows totals,
+the blended $/hr so far, the estimated balance remaining, and a
+**runway estimate** — how long the balance lasts at the current burn
+rate (current category rate + storage). Changing a rate never reprices
+history: past usage keeps the cost it was banked at. Removing a custom
+category folds its past cost into Other / idle so the balance estimate
+does not jump.
+Launch/Stop buttons only work for Local, for the same reason. If the
+remote box is down, generation says so plainly and the rest of the
+studio keeps working.
+
+**Honest limitation:** no remote box is included or pre-configured;
+renting one (and confirming the provider's rules allow your use) is a
+separate step. Local mode is complete and self-contained.
+
+### Updates and backup
+
+**Updates:** Admin → choose an update zip → **Update UI**. Release
+zips are named with their version
+(`omnius-studio-v0.19.8.zip`) so a folder of downloads is
+easy to tell apart — but the name itself does not matter to the
+updater. Before installing, the studio reads the version inside the
+zip and compares it with the one you are running: the next sequential
+release installs straight away; the **same version**, an **older
+version (a downgrade)**, or a **jump skipping versions** stops and
+asks "are you sure that was the right file?" first, showing both
+version numbers. Jumping ahead is allowed (one update installs
+everything); a zip with no readable version is refused. The updater
+only replaces program files, backs up what it replaced, and **never
+touches your data or settings** (characters, gallery, PIN, keeper
+folder, engine settings all survive). A red banner appears if the page
+and the running studio ever disagree about the version, with the fix
+in plain words. Never update mid-generation.
+
+**GitHub updates (v0.19.8):** the studio also checks GitHub Releases
+(default repository `Cere-Tech/omnius-studio`, changeable in Admin) on
+startup and whenever you press **Check for updates**. If a newer
+stable release exists, a yellow **<!>** appears beside the version in
+the upper-right; hovering says which version, and clicking the version
+jumps to Admin, where the release notes and a **Download & install**
+button wait. The download's sha256 checksum is verified when the
+release provides one, then it installs through the same safe updater
+above (version-jump confirmation included). No update means "You're up
+to date"; offline or no releases yet is a plain status message, never
+an error blocking the studio. The optional **Automatically update to
+stable versions** checkbox (off by default) installs stable releases
+on its own — but only while the studio is idle, never during
+generation or Continuous, and it then asks you to restart the
+dashboard. Prereleases are never auto-installed.
+
+**Backup:** your characters, gallery, and knowledge live in the
+studio's `data\` folder plus `config.json` (which contains your PIN —
+keep backups private). Copy those somewhere safe regularly, or use the
+one-click backup script; the keeper folder (above) protects your best
+images but is not a full backup. Character packages are also a backup:
+export the ones you love.
+
+---
+
+## Tab by tab
+
+### Characters
+
+Your library. The right side is a grid of **character cards** —
+portrait, name, age, whether she has an identity reference, a snippet
+of personality — with quick actions. The **first card is always a
+dashed "Upload character" card**: click it to import a character
+package file. (The same import is the **Upload character** button on
+the left.)
+
+- **Load character** — the big button on every card, above
+  Select/Edit. It makes her the active character (name, age, presets,
+  face spec, personality, and identity reference restored) and jumps
+  straight to Generate, where the banner confirms who you're
+  generating as. The currently loaded character's button reads
+  **Loaded ✓** and is disabled, so it's always obvious who is active
+  and how to switch.
+- **Select** a card to highlight her; an action bar appears top-left:
+  **Edit** (jumps to Edit, preloaded), **Generate assets** (jumps to
+  Generate, preloaded with her identity reference), **View her
+  images**, **Export** (download her package), **Delete**.
+- **Create new** on the left: name, age (21+), personality, backstory,
+  likes, dislikes. Appearance comes later in Generate, or from a
+  portrait you set.
+- **User search** at the very top; results on the right with
+  character/image links for browsing.
+- Version number sits at the bottom of the left panel. No SFW button
+  here — the header one is always visible.
+
+### Generate
+
+Where images are made. Purely about pictures; who she *is* lives in
+Characters/Edit.
+
+- **User search** at the top (moderation lookup), results on the right
+  above the gallery.
+- **Name / age** and a banner showing who you're generating as.
+- **Generate button at the top** — no scrolling to render. Beside it,
+  the status line and, during Continuous, the counter and Stop button.
+- **Face spec** — the written face description, with **Reroll** (new
+  random face), **Randomize presets**, and **Lock** (freeze face +
+  presets so only the scene changes between images).
+- **Presets** — dropdowns for gender (Female/Male/Trans/Intersex),
+  skin tone, ethnicity/type (including elf/alien/demon), hair style
+  and color, eye color, body type, cup size, cock size, booty size.
+  Each can stay on **Random** or be pinned. Honest note: current
+  models are trained mostly on women, so non-female characters are
+  hit-or-miss and may need several tries — batches and Continuous
+  make "several tries" cheap.
+- **Identity reference + strength slider**, face-crop toggle (above).
+- **Scene** — describe the picture in plain words. Weighted tags like
+  `(thin_waist:1.3)` work if you know them (1.1–1.3 is the useful
+  range); plain English works fine without. **Negative** — what to
+  avoid. The **prompt preview** shows exactly what will be sent,
+  including everything the toggles add. No surprises.
+- **Toggles:** direct eye contact by default (scene wording about
+  gaze always wins — ideal for a first reference photo); more
+  detailed photos (eyes/teeth/hands wording + glitch blockers, on by
+  default); keep hands away from face; vary pose each image (rotates
+  eight poses so batches don't fall into a rut).
+- **Format** (portrait/square/landscape/wide/tall) and **resolution**
+  (Native/Large/XL/4K, with exact dimensions shown — Large is the
+  sweet spot, see Quality above).
+- **Candidates** (1–12 or Continuous), **auto-refine passes**,
+  **Quality** (Standard/High/Max), and an optional **seed** (the
+  starting noise: same seed + same settings = same image; same seed +
+  new scene = a related composition, not the same person).
+- **Progress placeholders:** the moment you generate, placeholder
+  cards appear in the gallery with live percentage, step count, phase,
+  and elapsed timer, flipping to the finished image as each completes.
+- Version at the very bottom of the left panel.
+
+#### The gallery (right side of Generate, Edit, and Upload)
+
+- **Tabs:** Gallery (newest 48 finished), Originals (pre-refine
+  originals), Archive (everything older, paged), Favorites (starred),
+  Modified (refine/detail/upscale/edit outputs, with Auto/Manual
+  sub-tabs), Uploads (imported images), Blended (two-reference
+  creations). Tabs are views, not folders — nothing moves or deletes,
+  and SFW filtering applies to all of them.
+- **Each image:** star to favorite (top-left), SFW/NSFW pill
+  (top-right), click for a full-size lightbox with arrow-key browsing,
+  and a caption with dimensions, generation time, seed, and how it was
+  made.
+- **Per-image buttons:** Use this person (identity + settings, scene
+  unchanged), Use this setting (scene only, person unchanged) — mix a
+  person from one image with a place from another — Refine, Detail,
+  Upscale, Edit region, Copy to keepers, Set as character portrait,
+  Blend A / Blend B.
+- **Multi-select:** tick checkboxes (selection survives tab/page
+  changes), then **Add selected to character**, **Copy selected to
+  keeper folder**, or **Delete selected** (with a confirm count;
+  character portraits/references are protected and skipped, never
+  silently deleted).
+
+### Edit
+
+Two sub-tabs:
+
+- **Edit → Image:** the gallery on the right, blend panel and guidance
+  on the left. Per-image repair buttons (Refine/Detail/Upscale) live
+  on the images themselves. **Edit region** opens a paint editor:
+  paint where the change goes, describe only the addition ("red
+  baseball cap"), set the change amount (75% default), generate. Only
+  the painted area repaints. One region per pass works best — cap
+  first, then the ball in her hand. This is paint-based editing;
+  describe-it-in-words editing arrives with the remote engine.
+- **Edit → Character:** character cards on the right; pick one and her
+  name, age, personality, backstory, likes/dislikes, and **knowledge
+  files** (attach, search, delete) are editable on the left.
+- No user search or character list cluttering the left; version at the
+  bottom.
+
+### Upload
+
+Bringing things in from outside:
+
+- **Upload character package** (top, above blending) — import a
+  `.character.zip`, same as in Characters.
+- **Import image** — a PNG/JPG/WebP made elsewhere (another tool, an
+  old favorite "collecting dust"), flagged SFW or NSFW. Imported
+  images behave like native ones: favorite, identity reference,
+  portrait, blend, refine, detail, upscale, edit region, SFW
+  filtering. This is how a character born on another platform moves
+  in.
+- **Blend two references** — pick Blend A and Blend B from the
+  gallery, set each strength (60%/60% default), generate someone new
+  from the mix using the current scene and presets.
+- Entering Upload shows the Uploads gallery tab, so imports land in
+  view.
+
+### Admin
+
+The control room, kept out of the way of creating:
+
+- **User search** at the top left; the right side is a clear account
+  screen — results, then the **account detail view** when you click
+  one (see Owners, above).
+- **Prototype update** (zip picker) and **Update UI / restart
+  dashboard** near the top — never pages down.
+- **Image engine:** Local/Remote toggle, remote address + hourly rate
+  + Test connection + cost ticker + remote balance tracker, and Launch/Stop/Restart for the
+  local engine, with live status including whether the identity and
+  detailer add-ons are ready. Stopping the engine interrupts any
+  generation in progress; the dashboard itself stays open.
+- **Keeper folder** setting.
+- **Version** and the SFW switch with its PIN note.
+
+---
+
+## Maia, the example character
+
+A fresh install starts with **Maia**, a fictional 28-year-old with four
+SFW photos (cafe, forest, library, rainy city street), so Use this
+person / Use this setting / blending can be tried immediately with
+nothing at stake. She seeds once, only when no characters exist;
+delete her and she stays deleted. Her package can be re-imported any
+time. She is also the reference example for the portable format: if
+you're building a tool that loads characters, Maia is your test file.
+
+## What is *not* here yet (honest list)
+
+- **No chat, voice, or video.** Character personality/backstory/
+  knowledge are stored and ready; conversation is the next big layer,
+  then voice, then video (video needs the remote engine).
+- **No accounts or website.** Owner search and the account view are
+  plumbing for it; today it's a single-user studio on your machine.
+  A public version additionally needs age assurance, moderation, and
+  payment handling that a private tool doesn't.
+- **Identity is strong, not perfect** (see Identity). Per-character
+  training files on a rented machine are the planned top rung.
+- **Anatomy is a lottery** on local models (see Quality). Generate
+  plenty, delete mutants, keep stunners.
+- **Packages carry one portrait**, not a gallery (planned upgrade).
+- **Knowledge files are text-only** for now (no PDF yet), and are
+  searched/stored rather than "read" until chat arrives.
+- **Remote needs a rented box you arrange**, including checking the
+  provider's rules; nothing remote is pre-configured or billed by the
+  studio.
+- **Model licences:** community checkpoints are typically
+  private/non-commercial. Fine for a private studio; a paid public
+  service would need models whose terms allow it.
+
+## The commitments behind it
+
+User-owned characters in an open portable format; model-agnostic
+architecture so characters outlive models; quality that aims to be
+better *on average*, not hit-or-miss; and an unbreakable commitment to
+open source — including, if this is broadly adopted, investing in
+hardware to train models from scratch and releasing them openly for
+the community. See `VISION.md` in the repo.
+
+**Planned, not built:** a Community Characters registry — browse free
+public characters from a GitHub-hosted manifest and one-click import
+them (SFW assets only in public; your copy is yours once imported),
+with reviewed publishing, attestation, and report/quarantine/
+revocation. Design only for now; see the design overview in the repo.
+
+---
+
+## Change log
+
+Newest first. Each entry: **what** changed, **how** it works, **why**
+(when there was a reason worth recording), and **when**. The body of
+this document always describes the current version; this log is the
+history of how it got there.
+
+### v0.20.0 — 2026-12-19
+- **What/how:** First official public release prep. The
+  update-installed message now suggests pressing **Update UI /
+  restart dashboard** (page reloads itself) alongside the manual
+  close-window/run-`start_prototype.bat` alternative, and that button
+  moved to its own section **directly under the Update button** in
+  Admin, with the Image engine controls below it. The Community
+  Characters registry (GitHub-hosted public manifest, SFW-only public
+  assets, one-click checksum-verified import, reviewed publishing,
+  attestation, report/quarantine/revocation) was written into the
+  design docs as a future phase — design only, nothing built.
+- **Why:** Chris asked for the easier restart path to be the one the
+  message and layout point at, and for the registry idea to be
+  captured before the v0.20.0 public push so the first GitHub release
+  can verify the update-checker loop end to end.
+
+### v0.19.9 — 2026-12-19
+- **What/how:** **MIT license adopted.** A `LICENSE` file (MIT,
+  copyright CereTech, 2026) now ships in the studio and the GitHub repo
+  package, replacing the earlier license-choice placeholder; the
+  updater delivers it with future updates. No functional changes.
+- **Why:** Chris chose MIT on 2026-12-19 after comparing MIT, Apache
+  2.0, GPL/AGPL, MPL, and source-available terms — maximum freedom and
+  frictionless adoption best fit the unbreakable open-source commitment
+  and the goal of an open character standard others can build on.
+
+### v0.19.8 — 2026-12-19
+- **What/how:** **GitHub update checking.** Admin gains a GitHub updates
+  panel (repository setting, default `Cere-Tech/omnius-studio`; Check
+  for updates; latest version + release notes; Download & install;
+  opt-in automatic stable updates). The studio checks GitHub Releases
+  on startup (cached, non-blocking, offline = plain status) and on
+  demand; a newer release puts a yellow **<!>** beside the header
+  version with a hover tooltip naming the version, and clicking the
+  version jumps to Admin. Downloads verify sha256 when the release
+  provides a checksum asset or notes line, then install through the
+  existing updater with its version confirmation. Automatic updates
+  (default off) install stable releases only and defer until no
+  generation/Continuous job is running, then prompt a dashboard
+  restart.
+- **Why:** once releases live on GitHub, users should learn about and
+  install them from inside the studio — informed, checksum-verified,
+  and never interrupted mid-generation.
+
+### v0.19.7 — 2026-12-18
+- **What/how:** **Usage & rates by model/service** in Admin. Editable
+  $/hr rate per category (Image generation, Video, Chat, Voice, 3D,
+  Other / idle, plus add/remove custom rows; blank = engine rate).
+  Remote time is attributed by job type — image jobs bank automatically,
+  idle remote time banks as Other, future categories log manually in
+  minutes — into a persistent per-category ledger (time + banked cost).
+  The panel shows per-category minutes/hours/days and estimated past
+  cost, totals, blended rate, estimated balance remaining (integrated
+  with the v0.19.6 tracker), and runway at current burn. The old
+  single-figure ledger migrates into Other / idle so estimates do not
+  jump on upgrade; rate changes bank the live segment first and never
+  reprice history.
+- **Why:** different models/services can carry different rates, and
+  users should have all the information possible to act in an informed
+  manner — what each kind of work cost, what is left, and how long it
+  lasts at the current burn.
+
+### v0.19.6 — 2026-12-18
+- **What/how:** **Remote balance tracker** in Admin. Type your current
+  provider balance (plus storage $/month, default $7) and press **Set
+  balance**; the studio records the balance and moment, banks every
+  remote session's estimated GPU cost into a usage ledger (so Local/
+  Remote flips and rate changes count each minute once, at the rate
+  then in force), and shows a live **estimated balance** = typed
+  balance − usage since set − storage accrued since set. Storage
+  drains even in Local mode; GPU usage only in Remote. Under $5 warns,
+  below $0 warns louder; the header Remote button's tooltip carries
+  the estimate too. Re-setting the balance reconciles any time.
+- **Why:** renting by the hour means keeping close tabs on the meter
+  and the remaining credit, not just the session cost — and an honest
+  estimate with a low-balance warning beats discovering an empty
+  balance mid-session. The provider's figure remains the truth.
+
+### v0.19.5 — 2026-12-18
+- **What/how:** A **Local Enabled / Remote Enabled** button in the
+  header, just left of the SFW switch, flips the image engine between
+  this laptop and the rented box from any tab. It uses the same save
+  path as the Admin toggle, so header button, Admin buttons, cost
+  ticker, and header engine status always stay in sync. Switching
+  *to* Remote (from the header or Admin) asks first with a billing
+  reminder — the box bills until stopped at the provider, and
+  switching back to Local does not stop it; switching to Local is
+  immediate. Release zips are renamed `omnius-studio-v<version>.zip`
+  (was `local-photoreal-prototype-v<version>.zip`).
+- **Why:** renting by the hour means keeping close tabs on which
+  engine is live and what it is costing; that switch and its warning
+  belong in the header, not buried in Admin. And the studio has a
+  name now, so the downloads should say it.
+
+### v0.19.4 — 2026-12-18
+- **What/how:** Every character card (Characters tab, and the same
+  cards shown in Edit → Character) gained a prominent full-width
+  **Load character** button above Select/Edit. Clicking it loads her
+  through the existing load flow and jumps to Generate with the
+  "generating as" banner; the loaded character's button reads
+  **Loaded ✓** and is disabled. Select/Edit/Images/Export/Delete are
+  unchanged, and loading also selects her.
+- **Also:** the studio got its name — the header/title now reads
+  **Omnius Studio** (was "Character Studio"); SFW mode still shows
+  the discreet plain "Studio". Docs renamed to match.
+- **Why:** clicking a card only selected her, and the actual way to
+  load a different character (Select, then Generate assets at
+  top-left) wasn't discoverable — there was no clearly defined Load
+  button on the card itself.
+
+### v0.19.3 — 2026-12-18
+- **What/how:** Release zips now carry the version in the filename
+  (`local-photoreal-prototype-v0.19.3.zip`). The updater reads the
+  version inside the zip's `app.py` and compares it with the running
+  version before installing: next sequential release proceeds; same
+  version, older version (downgrade), or a jump skipping versions
+  returns a confirmation prompt naming both versions and only
+  installs after the user confirms; a zip with no readable version
+  is refused in plain words.
+- **Why:** every download used to be named
+  `local-photoreal-prototype.zip`, so several iterations in a day
+  were indistinguishable and picking the wrong file was easy.
+
+### v0.19.2 — 2026-12-18 (documentation only)
+- **What/how:** FEATURES.md maintenance rule (current info stays at
+  the top/body, rewritten in place) plus this change log at the end,
+  backfilled for major versions; CONTRIBUTING/README updated to match.
+- **Why:** so releases (e.g. GitHub) can show both today's features
+  and the progress made in each version.
+
+### v0.19.1 — 2026-12-18 (documentation only)
+- **What/how:** This FEATURES.md added — plain-English breakdown of
+  every feature (what/for/how), shipped in the prototype zip and repo
+  package, on the updater allowlist.
+- **Why:** basis for release notes and public documentation.
+
+### v0.19.0 — 2026-12-18
+- **What/how:** Sweeping UI reorganization. One shared user-search at
+  the top-left of Characters/Generate/Admin with results on the right;
+  Admin account detail view (view-only, edit placeholder); character-
+  package upload added to Upload; blank "+ Upload character" card
+  first in Characters; version bottom-left; keeper/search/list clutter
+  scoped out of Edit/Upload/Generate.
+- **Why:** layout growing into the future website's admin shape;
+  controls had been rendering under every tab.
+
+### v0.18.8 — 2026-12-18
+- **What/how:** Maia, a default SFW example character (4 images,
+  portrait, knowledge notes), seeds on first run only — deleting her
+  is permanent, existing libraries untouched. GitHub repo package
+  prepared (clean code/docs, .gitignore, VISION.md; no license picked,
+  nothing published).
+- **Why:** new users can play with Use this person/setting out of the
+  box; prepare for open-source releases under a CereTech account.
+
+### v0.18.7 — 2026-12-18
+- **What/how:** Face-crop identity reference (default on; only the
+  head/shoulders region feeds the identity tool), "keep hands away
+  from face" toggle, "vary pose each image" rotation for
+  batches/Continuous.
+- **Why:** full-body references dragged composition into generations,
+  producing hands/hats/hair covering faces and mutant arms.
+
+### v0.18.6 — 2026-12-18
+- **What/how:** Quality selector Standard/High/Max (more steps,
+  gentler settings, Max adds automatic face+hand detail pass);
+  multi-select delete (portraits/references protected); Continuous
+  verified to auto-refine each image before the next round; stronger
+  anatomy negatives.
+- **Why:** trade speed for quality; raw first-pass output had too many
+  hand/arm mutants.
+
+### v0.18.5 — 2026-12-18
+- **What/how:** Admin declutter — update/engine controls at top,
+  owner search shows counts + character rows only, images browsed in
+  the gallery via owner filter.
+- **Why:** search listed 1,437 images on the left, pushing the Update
+  button pages down and duplicating the gallery.
+
+### v0.18.4 — 2026-12-18
+- **What/how:** Keeper folder setting with multi-select/single copy of
+  keeper images to a local folder (copies only); Continuous candidates
+  option generating one at a time until Stop or dropdown change.
+- **Why:** keepers deserved a home outside the gallery; queue-and-walk-
+  away generation beyond batches of 12.
+
+### v0.18.3 — 2026-12-17
+- **What/how:** Local/Remote engine switcher — point the studio at a
+  rented machine's engine through a private tunnel, with connection
+  test and session cost-ticker estimate.
+- **Why:** bigger models (e.g. Krea) need a bigger GPU than the local
+  laptop; same studio, characters, and gallery either way.
+
+### v0.18.2 — 2026-12-17
+- **What/how:** Edit region — paint over part of an image, describe
+  what to add, only that region repaints.
+- **Why:** add a hat, a ball in empty hands, fix one area without
+  regenerating the whole picture.
+
+### v0.18.1 — 2026-12-17
+- **What/how:** Owner stamps on every character/image (admin for now),
+  live Admin owner search, selected-character Edit/Generate actions,
+  gallery multi-select assign-to-character.
+- **Why:** future multi-user/website plumbing built now, not as
+  placeholders.
+
+### v0.18.0 — 2026-12-17
+- **What/how:** Characters tab shows character cards on the right;
+  Create renamed Generate (images only, personality moved to
+  Characters); Edit split into Image | Character sub-tabs; Upload for
+  images/blending only.
+- **Why:** each tab does one job; less clutter.
+
+### v0.17.2 — 2026-12-17
+- **What/how:** Uploads and Blended gallery tabs.
+- **Why:** find imported and blended images quickly.
+
+### v0.17.1 — 2026-12-17
+- **What/how:** Startup fix plus red version-mismatch banner and
+  hardened page init (helpers first, isolated steps, plain errors).
+- **Why:** v0.17.0 shipped with dead tabs — a script error killed the
+  page. Lesson: execute the page headlessly before every release.
+
+### v0.17.0 — 2026-12-17
+- **What/how:** Five sections (Characters/Create/Edit/Upload/Admin),
+  Modified Auto/Manual sub-tabs, SFW/NSFW toggle pill on each image.
+- **Why:** one long cluttered page had outgrown itself.
+
+### v0.16.1 — 2026-12-16
+- **What/how:** Minimum character age 21 everywhere (validation,
+  bundles, messages).
+- **Why:** 25 was arbitrary; 18 invites questionable ambiguity; 21 is
+  clearly adult.
+
+### v0.16.0 — 2026-12-16
+- **What/how:** Portable character packages — export/import a whole
+  character (manifest, portrait, reference, knowledge) as one
+  `.character.zip`, format v1, validated safely on import.
+- **Why:** "You put in the work, you get to keep your work" — characters
+  as user-owned files that can move between installs and services.
+
+### v0.15.0 — 2026-12-16
+- **What/how:** Per-character knowledge files (upload/search), image
+  import with SFW/NSFW rating, two-reference blend into someone new.
+- **Why:** characters generated elsewhere were collecting dust; memory
+  beyond a small text field; blending was impossible on the old site.
+
+### v0.14.0 — 2026-12-16
+- **What/how:** Character library — saved characters with presets,
+  face spec, personality, backstory, likes/dislikes, portrait and
+  identity reference.
+- **Why:** first step from image tool to character system.
+
+### v0.13.0 — 2026-12-16
+- **What/how:** Favorites (star), full-screen lightbox, Favorites and
+  Modified gallery tabs.
+- **Why:** find keepers and edited versions in a growing gallery.
+
+### v0.12.1 — 2026-12-15
+- **What/how:** Gender/cup/cock-size presets matching familiar
+  creator options (non-female results hit-or-miss on the local model).
+- **Why:** creator parity people already understand.
+
+### v0.12.0 — 2026-12-15
+- **What/how:** Gallery (newest 48) / Originals / Archive tabs, live
+  views, nothing deleted.
+- **Why:** auto-refine originals were flooding the gallery.
+
+### v0.11.0 — 2026-12-15
+- **What/how:** Detail face + hands pass (detector-guided repair),
+  one-click installer for the add-on.
+- **Why:** targeted repair of eyes/teeth/hands, the classic glitch
+  spots. It helped quite a bit.
+
+### v0.10.0 — 2026-12-15
+- **What/how:** "More detailed photos" toggle (eyes/teeth/hands
+  wording + glitch negatives, on by default) and auto-refine passes
+  after each generation.
+- **Why:** eyes looked unrealistic, teeth badly done.
+
+### v0.9.0 — 2026-12-15
+- **What/how:** Refine light/strong second passes, identity strength as
+  a percentage, candidate batches up to 12 queued one at a time.
+- **Why:** upscaling made artifacts glaring; queue work and check back
+  less often. Double strong Refine became the keeper recipe.
+
+### v0.8.x — 2026-12-15
+- **What/how:** AI upscale 2x/4x, Update UI button (restart dashboard
+  in one click), Generate moved to the top of the panel.
+- **Why:** keepers deserve print-size versions; updates should be one
+  sequence with a visible version proof.
+
+### v0.7.x — 2026-12-15
+- **What/how:** Format (portrait/square/landscape/wide/tall) and
+  resolution tiers with exact dimensions; direct eye-contact default
+  for new personas; captions with dimensions/time.
+- **Why:** Large (~2MP) proved the direct-generation sweet spot; XL/4K
+  direct warps anatomy — refine and upscale instead.
+
+### v0.6.x — 2026-12-15
+- **What/how:** Engine Launch/Stop/Restart buttons with live status;
+  identity add-on node-name fix.
+- **Why:** no batch-file hunting; own bugs plainly when they happen.
+
+### v0.5.0 — 2026-12-15
+- **What/how:** Progress placeholder cards with live percentage, step
+  count, and elapsed timer per candidate.
+- **Why:** see rendering happen instead of staring at a frozen page.
+
+### v0.4.x — 2026-12-15
+- **What/how:** Pixel identity reference (Use this person), Use this
+  setting, version badge, per-image SFW/NSFW flags with server-side
+  SFW enforcement.
+- **Why:** description-only characters drifted; identity needed the
+  actual face, and SFW mode needed to be real, not cosmetic.
+
+### v0.3.0 — 2026-12-15
+- **What/how:** Creator presets (Random or pinned, lockable face spec)
+  and the in-page Update button preserving data/settings.
+- **Why:** familiar creator controls plus painless updates from the
+  start. First working local version: photoreal model on a 6GB laptop
+  GPU, SFW switch with PIN, ~1 minute per image.
+

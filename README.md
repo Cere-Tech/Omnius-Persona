@@ -1,0 +1,653 @@
+# Omnius Studio (local-first prototype)
+
+A local-first studio for fictional adult characters you actually own:
+create a character, generate images of her on your own GPU via ComfyUI,
+and export her as a portable `.character.zip` bundle (see
+`docs/portable-character-format.md`) that other tools can load.
+
+**Start here:** a fresh install seeds **Maia**, a fictional 28-year-old
+example character with four SFW photos, so you can try
+**Use this person** / **Use this setting** immediately
+(see `examples/README.md`).
+
+Rules of the project: characters are fictional adults (21+), no
+real-person likeness replication, your data stays on your machine.
+
+---
+
+# Local Photoreal Prototype (6 GB VRAM edition)
+
+A private, local-first character image prototype developed and tuned on
+a laptop GPU with **6 GB VRAM**. It is deliberately
+tuned down so SDXL photoreal checkpoints can run with offloading:
+832x1216, batch size 1, 28 steps, CFG 5.5, tiled VAE decode.
+
+Expect slow generation. A reasonable planning estimate is **1-4 minutes per
+image** after the model loads, and longer for the first image; treat that as
+an estimate to benchmark on your machine, not a promise. If it runs out of
+memory or is painfully slow, use the fallback settings below.
+
+## What it does
+
+- Character creation with a randomized, lockable **face identity spec**
+  (face shape, eyes, nose, lips, skin, hair, build, presentation) to fight
+  the same-face problem. Reroll until a face feels distinct, then lock it.
+- Generates 1, 2, or 4 candidates sequentially through local ComfyUI.
+- **Adult/SFW mode switch:** starts in adult mode (it is an adult-focused
+  prototype). Press **Alt+S**, the backtick key **`` ` ``**, or the button
+  to switch instantly to SFW. Returning to adult requires a PIN
+  (default `2468` — change it in `config.json`).
+- SFW mode is enforced by the local server, not just hidden in the page:
+  adult gallery items are filtered out, adult image files return 403,
+  explicit prompt terms are blocked, and SFW generations get a
+  fully-clothed prompt suffix plus a stronger negative prompt.
+- Age-ambiguous terms are blocked in both modes. Characters are fictional
+  adults, 21+.
+
+## Setup (Windows)
+
+### 1. Install ComfyUI (portable)
+
+Download the ComfyUI Windows portable build from the official ComfyUI
+GitHub releases and extract it somewhere simple, e.g. `C:\ComfyUI`.
+You need Python only for this prototype app; ComfyUI portable bundles its own.
+
+### 2. Get a photoreal SDXL checkpoint
+
+Use a current, evolving community photoreal SDXL checkpoint, for example a
+**Lustify-class** or **Big Love XL-class** release from Civitai
+(the full catalogue is on civitai.red; civitai.com is the SFW side).
+
+Rules that matter:
+
+- Download **`.safetensors` only**. Never load `.ckpt`/`.bin`/`.pt` pickle
+  files from community uploads; they can execute code.
+- Fictional characters only. Do not use real-person likeness models/LoRAs.
+- Check the checkpoint's licence on its page. Most adult-capable community
+  checkpoints are private/non-commercial use only, which is fine for this
+  private prototype and not fine for a paid public service.
+- Put the file in `ComfyUI\models\checkpoints\`.
+
+### 3. Point the prototype at your checkpoint
+
+Edit `config.json` and replace
+`PUT_YOUR_CHECKPOINT_FILENAME_HERE.safetensors` with the exact filename,
+for example `"lustify-v8.safetensors"` (use your actual downloaded name).
+Also change `adult_pin`.
+
+### 4. Start ComfyUI in low-VRAM mode
+
+Edit `start_comfyui_lowvram.bat` so the path matches where you extracted
+ComfyUI, then run it. It launches with `--lowvram` so model parts offload
+to system RAM instead of dying on 6 GB. Leave that console window open.
+ComfyUI is ready when it prints a local URL (usually
+`http://127.0.0.1:8188`).
+
+Practical tips: laptop plugged in, Windows power mode on Best performance,
+close browsers/games/other GPU apps, and make sure you have free disk space
+(checkpoints are ~6-7 GB each) and ideally 16 GB+ system RAM for offloading.
+
+### 5. Start the prototype
+
+Run `start_prototype.bat`, or from a terminal in this folder:
+
+```
+python app.py
+```
+
+Open http://127.0.0.1:8765
+
+The status line should say ComfyUI is reachable and show your checkpoint.
+Create a character, reroll the face until it is distinct, lock it, and
+generate 1 candidate first to benchmark your machine before trying 4.
+
+## If it is too slow or runs out of memory
+
+Edit `config.json`, restart `app.py`, and try in this order:
+
+1. `"width": 768, "height": 1024, "steps": 24`
+2. `"width": 704, "height": 1024, "steps": 22`
+3. Close everything else using the GPU; check Task Manager > Performance >
+   GPU memory while generating.
+4. Confirm ComfyUI really started with `--lowvram` (the bat file), not the
+   default launcher.
+
+Quality will drop at lower resolutions; that is the 6 GB trade-off. The
+hosted Venice path from the research report remains the fallback if local
+speed kills the fun.
+
+## Files
+
+- `app.py` — stdlib-only local server + ComfyUI client + mode enforcement.
+- `static/index.html` — the whole UI.
+- `config.json` — checkpoint, resolution, steps, PIN, ports.
+- `data/gallery.json`, `data/images/` — your generated images and metadata
+  (prompt, seed, checkpoint, face spec, rating). This is your character
+  continuity record; back it up if a character matters to you.
+- `start_comfyui_lowvram.bat`, `start_prototype.bat` — Windows launchers.
+
+## Next steps after first images
+
+1. Benchmark: time 5 images, note VRAM/RAM, decide resolution.
+2. Diversity test: create 6 characters, compare faces side by side. If they
+   converge, lower CFG to ~5, reroll more axes, or try a second checkpoint.
+3. Add chat (local small quantized LLM or hosted API), then voice, then
+   video — in that order, per the research reports in the parent folder.
+
+## Version 0.3.0 presets and updates
+- Body/feature preset dropdowns: skin tone (7), ethnicity/type including elf/alien/demon, hair style, hair color, eye color, body type, breast size, and booty size. Each can stay on Random or be set specifically for testing. Randomize presets rerolls only the Random ones; Lock also locks presets.
+- Update button (top of page): choose a prototype update zip. It backs up current app files under data/backups/, preserves config.json (including PIN/checkpoint) and the gallery, and only replaces app/UI/launcher/README files. After installing, close the dashboard console window, run start_prototype.bat again, and refresh.
+
+## Version 0.4.0 identity reference
+- Every gallery image has "Use as identity" and "Restore settings". Use as identity restores that image's saved character/preset metadata, locks it, and sends the actual previous image to ComfyUI as an IPAdapter PLUS FACE reference for new scenes. Identity strength defaults to 0.80.
+- Requires ComfyUI_IPAdapter_plus custom nodes plus, in ComfyUI/models: clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors and ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors. Without those, generation without a reference still works; generation with a reference will error in ComfyUI.
+- Adult-mode reference images cannot be used while SFW mode is on.
+
+## Version 0.4.1 person/setting buttons
+- Gallery buttons are now "Use this person" (copies that specific model/person: saved identity metadata plus pixel reference, leaving current scene unchanged) and "Use this setting" (copies only that image's environment/scene/outfit/action text into the scene box, leaving current person/reference unchanged).
+- New generations save the scene separately in metadata; older images are handled by extracting the scene portion from their saved prompt where possible.
+
+## Version 0.4.2 version badge
+- The current prototype version is shown in the upper-right header, immediately to the left of the Update button.
+- Each gallery image shows an SFW/NSFW flag and a Flag SFW / Flag NSFW button. New images start with the mode they were generated in; re-flagging is saved in gallery metadata. SFW mode shows only images flagged SFW (server-enforced, including direct image URLs).
+
+## Version 0.5.0 generation progress placeholders
+- Clicking Generate immediately shows one temporary placeholder card per candidate (1, 2, or 4) at the top of the gallery, with a spinner, live percentage/bar from ComfyUI's sampler progress (step x of 28), phase text, and elapsed time. Queued candidates show as waiting; each card flips to the finished image as it completes, then clears after a few seconds since the gallery below holds the permanent copy.
+
+## Version 0.5.1 clearer identity error
+- If ComfyUI rejects an identity-reference generation because IPAdapter nodes are missing, the dashboard now says so plainly instead of a generic cannot-reach/HTTP 400 message.
+
+## Version 0.5.2 identity add-on status check
+- The status line now reports "Identity add-on: ready" or "not loaded yet" by asking ComfyUI whether the IPAdapter nodes are loaded, so you can confirm the install worked (after restarting ComfyUI and refreshing) before generating. "Use this person" also checks first and explains plainly instead of failing mid-generation.
+
+## Version 0.6.0 engine Launch / Stop / Restart buttons
+- The dashboard now has an Image engine (ComfyUI) panel above Generate with live status (running / starting / stopped, plus identity add-on readiness), Launch engine (starts ComfyUI low-VRAM in its own visible console window, like start_comfyui_lowvram.bat), Stop engine (ends the ComfyUI process tree and closes its window; asks for confirmation first), and Restart engine (stop then launch, handy after installing add-ons). The dashboard itself stays open; stopping the engine interrupts any generation in progress. If ComfyUI was started manually, Stop verifies the process on port 8188 really is ComfyUI before ending it, and refuses to kill anything it cannot verify.
+
+## Version 0.6.1 IPAdapter node-name fix
+- The identity workflow and status check used the Python class name IPAdapterSimple, but ComfyUI registers that node as "IPAdapter". Fixed both, so the status line can report ready and Use this person generations validate.
+
+## Version 0.7.0 format and resolution presets
+- Format dropdown: Portrait 2:3, Portrait 3:4, Square 1:1, Landscape 3:2, Wide 16:9, Tall 9:16.
+- Resolution dropdown: Native SDXL (~1 MP), Large/1080p class (~2 MP; Wide is exactly 1920x1080, Tall 1080x1920), XL/1440p class (~3.7 MP; Wide exactly 2560x1440), and 4K experimental (~8 MP; Wide exactly 3840x2160). Dimensions and megapixels are shown before generating; placeholders match the chosen aspect; gallery captions record dimensions.
+- Larger tiers are direct generation tests: slower, more VRAM, and SDXL can degrade anatomy/composition above its native ~1 MP training sizes. For final quality, generating native and AI-upscaling is usually better than direct 4K.
+
+## Version 0.7.1 caption resolution + generation time
+- Gallery captions now show dimensions and megapixels (e.g. 832x1216 · 1.0 MP) and, for new generations, how long processing took (e.g. took 1m 23s). Older images get dimensions read from their PNG files; their generation time was not recorded, so none is shown.
+- Version badge now retries the state check a few times on load instead of staying on v… if the first request hiccups.
+
+## Version 0.7.2 direct eye contact by default
+- New checkbox (on by default): "Face the camera with direct eye contact by default". Unless the scene specifies a gaze/pose direction (looking away/down, profile, eyes closed, over her shoulder, etc.), the prompt adds "face turned toward the camera, looking directly at the camera, direct eye contact" — ideal for a new persona's first image so Use this person gets a clear frontal reference. Scene wording always wins; uncheck for candid shots. The prompt preview shows exactly what will be sent.
+
+## Version 0.8.0 AI upscaling
+- Every gallery image gets Upscale 2x and Upscale 4x buttons. Requires one model file: 4x-UltraSharp.pth (about 67 MB) in ComfyUI/models/upscale_models, then Restart engine. The model natively upscales 4x; 2x downscales that result by half with a lanczos filter to keep the added detail. The upscaled copy is saved as a new gallery item (original untouched), copying character/setting/rating metadata, with caption noting factor, model, new dimensions, and time. Recommended workflow: generate at Native/Large where SDXL is happiest, then upscale keepers instead of generating directly at XL/4K (which warps scene scale).
+- Also in 0.8.0: "Update UI / restart dashboard" button beside Restart engine. After installing an update zip, click it: the dashboard's black window closes, start_prototype.bat relaunches automatically, and the page reloads itself when the new dashboard answers, so the version badge shows the new version with no manual window/folder steps. ComfyUI keeps running. (Also fixes a bug where /api/state could error and leave the badge on "v…".)
+
+## Version 0.8.1 upscaler detection fix
+- Fixes upscale_model_status() for newer ComfyUI versions, which report combo options as ["COMBO", {"options": [...]}] instead of a plain list. The v0.8.0 check only understood the old shape, so it falsely reported 4x-UltraSharp.pth as missing even when correctly installed. The check now searches the whole node spec for the filename.
+
+## Version 0.8.2 Generate button at top
+- The Generate button and status line moved to the top of the left panel, directly under the name/age fields, so no scrolling is needed to render. Everything else unchanged.
+
+## Version 0.9.0 refine second pass, percentage strength, bigger batches
+- Every gallery image gets Refine light 25% and Refine strong 45% buttons: a second-pass img2img re-render at low denoise with the image's original prompt, repairing artifacts/hands/skin/texture while keeping composition and identity. No new model files needed (uses the same Lustify checkpoint). The refined copy is a new gallery item; original untouched. Best quality workflow: generate at Native/Large -> refine -> upscale the refined copy. Refining an already-upscaled huge image can run out of VRAM; refine first, then upscale.
+- Identity strength slider now reads as a percentage (80% default, 30-120%).
+- Candidates dropdown now offers 1, 2, 4, 6, 8, 10, 12. They queue sequentially, so larger batches just take longer.
+
+## Version 0.10.0 detailed photos toggle + auto-refine
+- "More detailed photos (eyes, teeth, hands)" checkbox, on by default: adds realistic eyes/teeth/hands wording to the prompt and glitch negatives (crossed eyes, fused teeth, extra fingers, etc.).
+- Auto-refine passes dropdown (None / 1 light / 2 light, default 1): runs the 25% second pass automatically after each generated image. Each pass roughly doubles per-image time.
+- Targeted heavy repair of just eyes/teeth/hands needs region detection (Impact Pack face/hand detailer add-on), not included yet.
+
+## Version 0.11.0 face/hand detailer
+- "Detail face + hands" button on every gallery image: Impact Pack FaceDetailer chained twice (face detector at 40% denoise for eyes/teeth, then hand detector at 45%), guide size 768, original untouched.
+- Requires ComfyUI-Impact-Pack + ComfyUI-Impact-Subpack in custom_nodes, plus face_yolov8m.pt and hand_yolov8s.pt in models/ultralytics/bbox, then engine restart. Engine panel shows "Detailer: ready / not loaded yet".
+
+## Version 0.12.0 Gallery / Originals / Archive tabs
+- Gallery tab (default): newest 48 finished images.
+- Originals tab: pre-refine originals from auto-refine (including older refined-from images), 96 per page with pager.
+- Archive tab: finished images beyond the newest 48, 96 per page. Nothing is deleted; tabs are views over the same gallery data. SFW filtering applies to all tabs.
+
+## Version 0.12.1 gender / cup size / cock size presets
+- Gender preset: Female (default), Male, Trans, Intersex; can be set to Random like other presets. Prompt wording follows the choice.
+- Cup size preset (Flat, A-G) replaces Breast size, shown for non-males. Cock size preset (Small/Average/Large/XL) shown for all but females; omitted from prompts in SFW mode.
+- Old saved characters default to Female; obsolete breastSize preset is dropped on restore.
+
+## Version 0.13.0 favorites, lightbox, Favorites/Modified tabs
+- Star button on every image toggles favorite (saved in gallery metadata).
+- Clicking an image opens an in-window lightbox at full detail with Prev/Next, arrow keys, Esc/click-outside to close, and a Favorite toggle. No new tab needed.
+- Favorites tab: starred images from any tab, 96 per page. Modified tab: outputs of Upscale/Refine/Detail, 96 per page. SFW filtering applies to all tabs.
+
+## Version 0.14.0 character library
+- Save named characters (name, age 21+, presets, face spec, personality/traits, backstory/lore, likes/dislikes, default portrait, identity reference) in `data/characters.json`; preserved across updates because the updater never touches `data/`.
+- Character library panel: Load (restores + locks presets/face spec, sets identity reference), Save as new character, Update loaded character, New character, Delete with confirm. Loaded character name is shown in a banner.
+- Gallery images get a "Set as character portrait" button while a character is loaded; it sets both default portrait and identity reference.
+- SFW mode hides NSFW-flagged portraits/references in the library (server-side, same as gallery). LoRA filename/trigger-word fields are stored as placeholders for the future trained-character workflow.
+
+## Version 0.15.0 knowledge files + image import + two-reference blend
+- Knowledge files per character: attach .txt/.md/.csv/.json files (up to 20 MB each) to the loaded character; stored under `data/knowledge/<character_id>/`, preserved across updates, listed with size/character count, searchable with snippets, deletable. No embeddings yet — stored as plain text ready for chat retrieval. PDF support comes later. Deleting a character removes her knowledge files too.
+- Import image: bring a PNG/JPG/WebP generated elsewhere into the gallery (magic-byte validated, 25 MB cap), flagged SFW or NSFW (defaults to current mode). Imported images work with Favorite, Use this person, Set as character portrait, Blend, Refine, Detail, Upscale, and SFW filtering.
+- Two-reference blend: pick Blend A and Blend B in the gallery, set each strength (default 60%/60%), Generate blend chains two IPAdapter PLUS FACE references into one new person using the current scene/presets. NSFW-flagged references are blocked in SFW mode. Requires the identity add-on, same as Use this person.
+
+## Version 0.16.0 portable character export/import bundle
+- Export button on each character card downloads `<name>.character.zip`; Import character
+  in the character panel brings a bundle back in as a NEW character (never overwrites),
+  restoring details, portrait, identity reference, and knowledge files, then loads her.
+- In SFW mode, exporting a character whose portrait/reference is NSFW-flagged is refused
+  with a plain message (switch to adult mode with the PIN first), server-enforced.
+
+### Portable character format v1 (open spec)
+A `.character.zip` contains:
+- `manifest.json`: `{format: "portable-character", format_version: 1, exported_at,
+  character: {name, age, presets, face_spec, personality, backstory, likes, dislikes,
+  lora_filename, lora_trigger}, portrait: {file, rating} | null,
+  reference: {file, rating} | null, knowledge: [filenames]}`.
+  Ratings are `sfw` or `nsfw`. Age must be 21 or older (fictional adults only).
+- `portrait.<ext>` / `reference.<ext>`: optional PNG/JPG/WebP images named in the manifest.
+- `knowledge/<files>`: optional .txt/.md/.csv/.json knowledge files.
+Import validation: readable zip, manifest present with matching format and supported
+format_version, age 21+, same text caps as character creation, zip-slip paths rejected,
+200 MB total uncompressed cap, 25 MB per image, 20 MB per knowledge file, image magic
+bytes checked, knowledge extensions restricted. Other services/apps can implement this
+format to load the same character.
+
+## Version 0.16.1 minimum age 21+
+- Minimum character age lowered from 25 to 21 everywhere: character
+  create/update validation, bundle export refusal, bundle import manifest
+  validation, the Age appearance field (label and minimum), and the
+  blocked-term message. Maximum stays 120. Age-ambiguous/minor terms remain
+  blocked in both modes, exactly as before.
+
+## Version 0.17.0 five-section layout (Characters / Create / Edit / Upload / Admin)
+- Top-left nav tabs split the old single long panel; only the active section's
+  fields show, gallery stays visible on the right in every section, and the
+  status line + SFW switch + engine state + version badge stay in the header.
+- Characters: library cards (Load / Export / Delete), loaded banner, Import
+  character bundle. Create: name/age, Generate, personality/backstory/
+  likes/dislikes, Save as new / New character, face spec, presets, identity
+  reference + strength, scene/negative, toggles, format/resolution, prompt
+  preview. Edit: loaded character's name/age + personality fields (synced
+  with Create), Update loaded character, knowledge files, blend panel.
+  Upload: image import, character bundle import, knowledge files and blend
+  panel duplicated (same state as Edit). Admin: engine Launch/Stop/Restart,
+  Update UI / restart dashboard, Update zip picker, version, SFW switch + PIN
+  note. Loading a character jumps to Create; picking both blend images jumps
+  to Edit. Nothing was removed — every control moved or was duplicated.
+- Gallery Modified tab gains All modified / Auto / Manual sub-tabs with
+  counts. Auto = auto-refine passes (flagged `auto_refine` in metadata from
+  v0.17.0 on); Manual = Refine/Detail/Upscale you clicked. Refined images
+  from before v0.17.0 have no flag, so they count as Manual.
+- SFW/NSFW is now a toggle pill on each image's top-right corner (👁 SFW /
+  🙈 NSFW) showing the current flag; click to flip it. The star favorite
+  moved to the top-left corner. The old Flag SFW/Flag NSFW button is gone.
+
+## Version 0.17.1 stuck-page fix
+- v0.17.0 shipped a page that loaded dead: tabs unclickable, badge stuck on
+  "v…", empty panels. Cause: the script called setSection() before the `$`
+  helper was defined (const temporal dead zone), throwing an error that
+  killed the whole script. Fixed by defining helpers first.
+- Init is now isolated step-by-step so one failure can't kill the page;
+  dashboard state fetch has a timeout + retry; if the page and the running
+  dashboard versions differ (update applied, dashboard not restarted) a red
+  banner explains the fix (close the black window, run start_prototype.bat,
+  refresh). Engine-off is shown clearly and the studio stays usable.
+- If a page is ever stuck like that: close the dashboard's black window,
+  double-click start_prototype.bat, refresh. If still stuck, extract the
+  update zip over the prototype folder manually (keep your data/ folder and
+  config.json), then start_prototype.bat and refresh.
+
+## Version 0.17.2 Uploads and Blended gallery tabs
+- Gallery gains two more tabs, each 96 per page with counts, SFW-filtered
+  like every other tab: **Uploads** = images brought in from elsewhere
+  (image imports, plus portrait/reference images restored when a character
+  bundle is imported — those are imports too, so they are included), and
+  **Blended** = images generated from two identity references
+  (Blend A + Blend B). Both are live views over the same gallery data;
+  nothing is moved or deleted, and uploaded/blended images still also
+  appear in Gallery/Archive by age.
+
+## Version 0.18.0 section layout rework (Characters / Generate / Edit / Upload / Admin)
+- The right side now swaps per section instead of always showing the gallery.
+  **Characters**: right side is a grid of character cards (portrait or
+  SFW-hidden placeholder, name, age, identity/LoRA state, personality
+  snippet) with Select / Edit / Export / Delete quick actions — no gallery.
+  Left side holds create-new-character (name/age/personality/backstory/
+  likes/dislikes, New / Save as new) and upload of a whole character
+  package (.character.zip import).
+- **Create is renamed Generate** and is purely for making new images:
+  name/age, Generate, presets, face spec, identity, scene/negative, toggles,
+  format/resolution, candidates, auto-refine, prompt preview, plus a banner
+  showing who you're generating as. Personality/backstory/likes/dislikes and
+  Save-as-new moved to Characters.
+- **Edit** gains Image | Character sub-tabs. Image: gallery on the right,
+  blend panel + guidance on the left (Refine/Detail/Upscale stay on gallery
+  images). Character: character cards on the right (Select/Edit loads her),
+  name/age/personality/backstory/likes/dislikes + Update + knowledge files
+  on the left. Fields duplicated across Characters/Generate/Edit stay
+  live-synced.
+- **Upload** is now solely image uploading/blending: image import + rating
+  and the blend panel. Character-package import moved to Characters;
+  knowledge files live in Edit → Character. Entering Upload defaults the
+  gallery to the Uploads tab, and a fresh import lands there too.
+- **Admin** gains a disabled placeholder search bar at the top —
+  "Search username / user ID (planned — arrives with multi-user)" — as a
+  reminder of the planned feature. Future-proofing: characters, images, and
+  (later) chats will carry an owner/user_id field so Admin can search by
+  username/user ID once the studio opens to others. Not implemented yet;
+  single-user until that feature is chosen.
+
+## Version 0.18.1 owner search, selected-character actions, image assignment
+- **Owners + live Admin search.** Every character and gallery image now
+  carries an owner `{username, user_id}`. Existing records are backfilled
+  to `admin`/`admin` on load; new characters, generations, imports, and
+  derived images (refine/detail/upscale) are stamped admin. The Admin
+  search bar is live: it filters characters and images by owner username
+  or user ID (substring, case-insensitive), lists matches with counts and
+  Select/Edit jumps, and an empty query shows everything. Searching
+  "admin" finds all current content; any other name correctly finds
+  nothing until multi-user accounts exist. SFW mode filters image results
+  and hides NSFW portraits, as everywhere else. Chats will carry the same
+  owner field and join this search when chat is built.
+- **Bundle owner.** The portable character manifest gains an optional
+  top-level `owner` field. Export writes the character's owner; import
+  preserves it (portrait/reference images inherit it and are assigned to
+  her), defaulting to admin for older bundles without one. Format version
+  stays 1 — the field is optional and older readers ignore it.
+- **Selected-character actions.** Clicking a character card (or Select)
+  highlights her and shows an action bar at the top of the Characters
+  left section: **Edit [name]** (jumps to Edit → Character preloaded),
+  **Generate assets for [name]** (jumps to Generate preloaded, identity
+  reference set when available), View her images, Export, Delete.
+- **Gallery multi-select → add to character.** Every gallery image has a
+  checkbox (below the star, clear of the SFW/NSFW pill). Tick images,
+  pick a character in the bar above the gallery (loaded character
+  preselected), and **Add selected to character** assigns them
+  (`character_id`/`character_name` metadata; the character's image count
+  is derived from the gallery, never dual-written). Character cards show
+  owner + assigned image count, and **Images** / View her images filters
+  the gallery to just her assigned images with a clear-filter chip.
+  Assignment is metadata only — ratings and SFW visibility are unchanged.
+
+## Version 0.18.2 direct image editing (Edit region / inpaint)
+- **Edit region button on every gallery image** opens a paint editor:
+  paint over where the change should go (brush size slider, erase mode,
+  undo stroke, clear), describe only the addition (e.g. "red baseball
+  cap"), set the change amount (denoise, default 75% — higher = bigger
+  change), and Generate edit. Only the painted area is repainted; the
+  rest of the photo is untouched and the original stays in the gallery.
+  Paint the space the new thing will occupy, including above the head
+  for a hat. One region per pass works best — repeat on the result for
+  a second addition (cap first, then the baseball in her hand).
+- Server: `POST /api/inpaint {id, mask_base64_png, prompt, denoise}`.
+  Mask is a natural-size PNG (white = repaint, red channel read by
+  ComfyUI LoadImageMask), validated for PNG format, size, and matching
+  dimensions. Workflow: LoadImage + LoadImageMask +
+  VAEEncodeForInpaint (mask grown 6px for a soft seam) + KSampler.
+  Result metadata: `inpainted_from`, `edit_prompt`, `inpaint_denoise`;
+  rating and character assignment are inherited; owner stamped admin;
+  counted under Modified → Manual. NSFW images are blocked in SFW mode
+  (403), age-ambiguous terms blocked in both modes, explicit terms
+  blocked in SFW mode, engine-off gives a plain message.
+- Honest scope: this is mask-based editing, not full instruction
+  editing ("add a hat and a ball" in one sentence with no painting).
+  Instruction-edit models such as Qwen-Image-Edit arrive with the
+  remote/rented engine, where they have room to run.
+
+## Version 0.18.3 Local/Remote engine switcher
+
+Admin now has a **Local | Remote** engine toggle. Nothing else about the
+studio changes: same characters, gallery, presets, and buttons — only the
+address generation jobs are sent to changes.
+
+- **Local** is exactly the old behavior: this laptop's ComfyUI at
+  `http://127.0.0.1:8188`, with Launch/Stop/Restart buttons working.
+- **Remote** points every job (generate, identity, blend, refine, detail,
+  upscale, Edit region/inpaint) and every engine status check at the
+  **Remote ComfyUI URL** you save in Admin. Launch/Stop/Restart disable
+  with a note, because the remote box is started/stopped at the provider.
+  The header shows e.g. "Engine: Remote running". Switching back to Local
+  restores the laptop engine. Mode, remote URL, and hourly rate persist in
+  `config.json`, which updates preserve.
+
+### How remote works, step by step (plain English)
+
+1. Rent the GPU box from the provider and start it there.
+2. On that box, start ComfyUI (with the models/nodes installed there).
+   ComfyUI has **no login of its own**, so never expose it directly to
+   the internet.
+3. Open a private tunnel from your laptop to the box. With SSH that looks
+   like (use your provider's host/user/port):
+
+   ```
+   ssh -L 18188:127.0.0.1:8188 user@your-rented-box
+   ```
+
+   Leave that window open. Now `http://127.0.0.1:18188` on your laptop
+   secretly reaches ComfyUI on the rented box. An https tunnel address
+   from your provider works too.
+4. In Admin, click **Remote**, paste `http://127.0.0.1:18188` (or the
+   https tunnel address) into **Remote ComfyUI URL**, optionally enter
+   the hourly rate, click **Save engine settings**, then
+   **Test connection**. You want: "Connected: ComfyUI answered…".
+   Do not put a username/password in the URL — the dashboard refuses
+   those. A plain `http://` internet address saves with a warning;
+   a tunnel/https address is strongly recommended.
+5. Generate as usual. Finished images download back into your local
+   gallery; characters and files stay on your laptop.
+6. When you finish, switch back to **Local** here **and stop the box at
+   the provider**. The session cost ticker in Admin (elapsed time × your
+   hourly rate, starting when you switch to Remote) is an estimate and a
+   reminder only — it does not stop the box or stop billing. Idle
+   auto-stop is planned, not built yet.
+
+If Remote is selected but the URL is empty or the box/tunnel is down,
+generation gives a plain error telling you what to check, and the rest of
+the studio (characters, gallery, settings) keeps working.
+
+## Version 0.18.4 Keeper folder + Continuous candidates
+
+**Keeper folder.** In **Admin**, set a **Keeper folder** on this computer
+(e.g. `C:\Users\You\Documents\CharacterKeepers`) and Save; the folder is
+created on first use and the setting persists in `config.json` across
+updates. Then either tick images in the gallery and press **Copy selected
+to keeper folder**, or use **Copy to keepers** on a single image. Files are
+*copied* with readable names (`CharacterName_<id>.png`, numbered if a name
+is taken) — originals stay in the gallery, untouched. Point the folder
+somewhere backed up (Documents, a synced folder, a second drive) so keepers
+survive this laptop. In SFW mode, NSFW-flagged images cannot be copied.
+
+**Continuous candidates.** The **Candidates** dropdown in Generate gains
+**Continuous (until stopped)** below 12. It generates one image at a time
+with the current settings — same presets/scene/reference/blend/auto-refine —
+until you press **■ Stop continuous generation**, change the Candidates
+dropdown away from Continuous, or an error stops it (the error is shown
+plainly, with how many images were made). Stopping lets the image already
+rendering finish, then ends. A counter shows "Continuous: N generated" and
+each finished image lands in the Gallery as it completes. Blank seed means
+a fresh random seed every image; a pinned seed counts up by one each round
+(seed, seed+1, seed+2, …). Flipping the SFW switch mid-run takes effect on
+the next image. The loop runs on the dashboard server, so closing the
+browser tab does not orphan it — reopen the page and the counter in
+Generate / `GET /api/progress` shows its state; Stop works from the page.
+There is deliberately no count cap: it runs until stopped, so on a rented
+remote engine remember it also runs up session cost until you stop it.
+
+## Version 0.18.5 Admin panel declutter
+
+Admin is reordered so **Prototype update** and the **Image engine**
+controls (including **Update UI / restart dashboard**) sit near the top,
+with Version, SFW switch, and Keeper folder below them and owner search
+last. Owner search results are compact: counts plus at most 20 character
+rows (with an "…and N more" note) — matching images are **not** listed
+again in Admin, since they already live in the gallery on the right.
+Instead, **View matching images in gallery** filters the gallery to the
+owner search (96 per page, clearable filter chip above the gallery; SFW
+mode still hides NSFW images). The search endpoint returns counts and
+capped character rows only, so a 1,400-image library no longer ships a
+giant result list to the page.
+
+## Version 0.18.6 Quality modes, multi-select delete, Continuous auto-refine
+
+**Quality selector (Generate).** Trade speed for sampling quality:
+**Standard** = 28 steps, CFG 4.5 (the established everyday recipe);
+**High** = 40 steps, CFG 4.0 (~1.4× render time);
+**Max** = 50 steps, CFG 3.5 (~1.8×) plus an automatic Detail face + hands
+pass when the detailer add-on is ready (skipped with a note if it isn't).
+More steps let the sampler settle anatomy/skin/texture; easing CFG down
+stops the prompt from being forced so hard, which on Lustify SDXL usually
+means cleaner hands and less plastic skin. The choice is saved in
+`config.json` (preserved across updates) and applies to Generate, batches,
+blend, and Continuous. Honest ranking of the quality levers: auto-refine
+and the Detail pass change the image most; steps/CFG polish what's there;
+direct generation at Large (~2 MP) is the resolution sweet spot — XL/4K
+direct often warps anatomy despite more pixels, so generate Large, refine,
+then upscale keepers. Default negatives now always guard anatomy
+(extra arms/hands, duplicate limbs, fused fingers), and the
+detailed-photos toggle additionally blocks hands covering/obscuring the
+face (kept toggle-only, since hands near the face can be deliberate).
+
+**Multi-select delete.** Tick gallery checkboxes, press **Delete selected**
+in the selection bar, confirm the count. Gallery entries and image files
+are removed permanently. Character portrait/reference images are skipped
+and reported, never deleted, so a character can't lose her face to a bulk
+cleanup; in SFW mode NSFW-flagged selections are refused server-side.
+Keeper-folder copies are separate files and are not touched.
+
+**Continuous + auto-refine.** Continuous honors the Auto-refine setting on
+every image: each round generates, runs its auto-refine pass(es) (and the
+Max detail pass), and only then starts the next image — slower per finished
+image, but every one lands polished. The Continuous status line shows the
+current phase (generating / auto-refining / detailing), the auto-refine
+passes, and the Quality mode. Quality and the detailed-photos toggle apply
+to Continuous exactly as to single generations.
+
+## Version 0.18.7 Face-crop identity, hands-away, pose variety
+
+Why generations kept covering her face: the identity add-on (IPAdapter
+PLUS FACE) was fed the **whole reference photo**. Even with hands down in
+that photo, a full-body reference drags its composition and pose gravity
+into every new scene — and the model's favorite way to resolve that fight
+is hands, hats, or hair over the face. Telling it "stop covering her
+face" in the scene prompt loses to the pixel reference.
+
+**Crop identity reference to face (Generate, on by default).** Before the
+reference reaches IPAdapter, ComfyUI's built-in ImageCrop node cuts it to
+the head/shoulders region — top 45% of the height, center 70% of the
+width (a simple heuristic, no face detection, no new installs). Identity
+signal stays; pose/composition drag mostly goes. Applies to single
+references and to both blend references, in Generate, batches, and
+Continuous. Gallery captions note "(face-cropped)" when it was used.
+Turn it off only if your reference is already a tight face close-up and
+results get worse — cropping a close-up can cut into the face. If an
+image's dimensions can't be read, the full reference is used as before.
+
+**Keep hands away from face (Generate, off by default).** One click adds
+"hands down at sides, face fully visible, nothing covering the face" to
+the prompt (visible in the prompt preview) and blocks hands on/covering
+the face, hats covering the face, hair covering the face, and obscured
+faces in the negative. Applied server-side, so batches, blend, and
+Continuous honor it identically.
+
+**Vary pose each image (Generate, off by default).** Rotates one pose
+phrase per image — arms relaxed at sides, hands in pockets, holding a
+coffee cup, arms crossed, one hand on hip, walking toward the camera,
+leaning against a wall, sitting relaxed — appended to your scene, so
+batches and Continuous can't settle into a single pose rut. The status
+line names the current pose; captions record it. Poses are SFW-safe and
+combine with hands-away. Note a pose phrase can fight a very specific
+scene ("sitting relaxed" + "standing in a field") — leave it off when
+the scene already dictates the pose.
+
+Suggested recipe for the face-covering problem: face-crop **on**,
+hands-away **on**, vary-pose **on** for Continuous, identity strength
+70–85%, Quality High or Max with auto-refine.
+
+## Version 0.18.8 Example character Maia (first-run seed)
+
+Fresh installs now start with **Maia**, a fictional 28-year-old example
+character with four SFW photos (cafe portrait, autumn forest, library,
+rainy city street), so **Use this person** and **Use this setting** can be
+tried immediately. Seeding happens once, only when no characters exist
+yet; a marker in `config.json` (`example_seeded`) means deleting Maia is
+permanent — she never re-seeds, and existing libraries are never touched.
+Her bundle (`examples/maia/maia.character.zip`) can be re-imported any
+time from Characters. The example images ship in the update zip and are
+on the updater allowlist, so updating an existing install also delivers
+them (without seeding over your library).
+
+## Version 0.19.0 Layout reorganization
+
+A sweeping tidy-up so each tab shows only what belongs there:
+
+- **User search** (one shared component) sits at the **top of the left
+  panel in Characters, Generate, and Admin** — and nowhere else. Results
+  always appear on the **right side** with account cards plus
+  Characters / Images / Select / Edit links. In Admin the right side is
+  an otherwise clear account screen: click an account to open its detail
+  view (username, user ID, character/image counts, character list,
+  recent images, view-all-images link). Account editing is a disabled
+  placeholder, prepping for future website use.
+- **Characters:** search at the very top, results on the right, version
+  at the bottom of the left panel. No duplicate SFW button (the header
+  one remains), no keeper folder, no character list on the left. The
+  first card on the right is a dashed **Upload character** card that
+  opens the same package picker as the renamed **Upload character**
+  button on the left.
+- **Generate:** user search at the top for moderation lookup (results
+  with character/image buttons on the right, above the gallery), version
+  at the very bottom, no keeper folder, no character list unless you
+  browse to it from a search result.
+- **Edit:** no user search, no character list on the left; version at
+  the bottom. Image | Character sub-tabs, blend, and knowledge remain.
+- **Upload:** character-package upload added above the blending options;
+  no keeper folder, owner search, or character list.
+- **Admin:** search top-left, results/account detail on the right;
+  update, engine, and keeper-folder controls stay on the left below it.
+- Right side per section: Characters = cards + search results,
+  Generate/Upload = gallery, Edit = gallery or cards per sub-tab,
+  Admin = account results/detail.
+
+## Version 0.19.1 FEATURES.md (documentation only)
+
+New `FEATURES.md`: a plain-English, living breakdown of every current
+feature — what it is, what it's for, how it works, honest limitations —
+organized by tab plus core concepts. It is the basis for release notes
+and public documentation. **Update FEATURES.md (and its version/date
+stamp) with every significant change.** It ships in the update zip and
+is on the updater allowlist from this version on. (Note: updating
+*from* 0.19.0, whose allowlist predates the file, won't install
+FEATURES.md itself — it arrives with the next update or a manual zip
+extract; nothing else is affected.)
+
+## Version 0.19.2 FEATURES.md change log (documentation only)
+
+FEATURES.md now carries its maintenance rule in the header: the most
+current information stays at the top/body, rewritten in place as the
+tool changes, and a Change log at the end tracks what changed, how,
+why (when applicable), and when, per version — backfilled for major
+versions v0.3.0–v0.19.2. CONTRIBUTING requires both updates on every
+significant change. No functional changes.
+
+## License
+
+Omnius Studio is released under the **MIT License** (copyright CereTech,
+2026) — see the `LICENSE` file. Use it, modify it, share it, even sell
+it; just keep the copyright notice. Chris chose MIT on 2026-12-19:
+maximum freedom and frictionless adoption, in line with the project's
+unbreakable open-source commitment. AI models you plug into the studio
+keep their own licenses.
+
+Install: Admin → Update → choose `omnius-studio-v0.19.9.zip` →
+Update UI. Proof: badge **v0.19.9** (documentation/license-only release;
+note the LICENSE file itself arrives via the updater from the next
+update onward, since v0.19.8's updater predates it).
+
+## v0.20.0 — first official release (2026-12-19)
+
+- Update-installed message suggests **Update UI / restart dashboard**
+  first (page reloads itself), manual restart as the alternative.
+- Admin: Update UI section directly under the Update button, Image
+  engine controls below it.
+- Community Characters registry designed as a future phase (see
+  `docs/design-overview.md`) — not built yet.
+- Install: Admin → Update → choose `omnius-studio-v0.20.0.zip` →
+  Update UI. Proof: badge **v0.20.0**.

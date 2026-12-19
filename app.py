@@ -1,0 +1,3832 @@
+#!/usr/bin/env python3
+"""Private local photoreal prototype.
+
+Stdlib-only web app that talks to a local ComfyUI instance.
+Designed for a 6 GB VRAM laptop: one image at a time, tiled VAE decode,
+modest resolution, server-enforced adult/SFW mode for gallery + generation.
+
+Run:  python app.py   then open http://127.0.0.1:8765
+"""
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import socket
+import struct
+import sys
+import subprocess
+import threading
+import random
+import shutil
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from io import BytesIO
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STATIC = ROOT / "static"
+DATA = ROOT / "data"
+IMAGES = DATA / "images"
+GALLERY_FILE = DATA / "gallery.json"
+CHARACTERS_FILE = DATA / "characters.json"
+KNOWLEDGE = DATA / "knowledge"
+CONFIG_FILE = ROOT / "config.json"
+VERSION = "0.20.0"
+# Future multi-user note (planned, not implemented): characters, gallery
+# images, and (later) chats will each carry an owner/user_id field so the
+# Admin tab can search by username / user ID once the studio goes online.
+# Single-user for now; do not add accounts until that feature is chosen.
+UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat",
+               "static/index.html",
+               "examples/maia/maia-cafe.webp", "examples/maia/maia-forest.webp",
+               "examples/maia/maia-library.webp", "examples/maia/maia-city-rain.webp",
+               "examples/maia/maia-notes.md", "examples/maia/maia.character.zip"}
+
+DEFAULT_CONFIG = {
+    "comfy_url": "http://127.0.0.1:8188",
+    "checkpoint": "PUT_YOUR_CHECKPOINT_FILENAME_HERE.safetensors",
+    "width": 832,
+    "height": 1216,
+    "steps": 28,
+    "cfg": 5.5,
+    "sampler": "dpmpp_2m",
+    "scheduler": "karras",
+    "adult_pin": "2468",
+    "port": 8765,
+    "engine_mode": "local",
+    "remote_comfy_url": "",
+    "remote_hourly_rate": 0,
+    "remote_session_started_at": None,
+    "remote_balance_amount": None,
+    "remote_balance_set_at": None,
+    "remote_storage_monthly": 7,
+    "remote_usage_cost_total": 0,
+    "remote_balance_cost_snapshot": 0,
+    "remote_usage_categories": None,
+    "remote_usage_segment_category": "other",
+    "remote_usage_segment_started_at": None,
+    "remote_session_cost_snapshot": 0,
+    "keeper_folder": "",
+    "quality_mode": "standard",
+    "example_seeded": False,
+    "update_repo": "Cere-Tech/omnius-studio",
+    "auto_update_stable": False,
+    "update_last_check_at": None,
+}
+
+# Quality presets (v0.18.6): trade render time for sampling quality.
+# Standard preserves the established 28-step / CFG 4.5 recipe; High and
+# Max add steps and ease CFG down (less prompt-forcing usually means
+# cleaner anatomy/skin on Lustify SDXL). Max also runs the face+hands
+# detailer automatically when that add-on is ready.
+QUALITY_PRESETS = {
+    "standard": {"steps": 28, "cfg": 4.5, "auto_detail": False},
+    "high": {"steps": 40, "cfg": 4.0, "auto_detail": False},
+    "max": {"steps": 50, "cfg": 3.5, "auto_detail": True},
+}
+ANATOMY_NEGATIVE = "extra arms, extra hands, duplicate limbs, fused fingers"
+
+# Pose / face-visibility helpers (v0.18.7). IPAdapter PLUS FACE on a
+# full-body reference drags composition and pose along with identity, so
+# references are face-cropped by default (see face_crop_box) and these
+# opt-in prompt levers fight the "hands/hat/hair covering the face" rut.
+HANDS_AWAY_POSITIVE = ("hands down at sides, face fully visible, "
+                       "nothing covering the face")
+HANDS_AWAY_NEGATIVE = ("hands covering face, hands on face, "
+                       "hat covering face, hair covering face, obscured face")
+# SFW-safe pose phrases rotated one per image when "Vary pose" is on.
+POSE_VARIETY = [
+    "arms relaxed at sides",
+    "hands in pockets",
+    "holding a coffee cup",
+    "arms crossed",
+    "one hand on hip",
+    "walking toward the camera",
+    "leaning against a wall",
+    "sitting relaxed",
+]
+
+
+def quality_preset(name=None):
+    """Resolve a quality mode name to (name, preset), defaulting safely."""
+    key = str(name or CONFIG.get("quality_mode") or "standard").lower()
+    if key not in QUALITY_PRESETS:
+        key = "standard"
+    return key, QUALITY_PRESETS[key]
+
+
+def append_negative_terms(negative, terms):
+    """Append comma terms that are not already present (case-insensitive)."""
+    parts = [p.strip() for p in str(negative or "").split(",") if p.strip()]
+    have = {p.lower() for p in parts}
+    for term in [t.strip() for t in terms.split(",") if t.strip()]:
+        if term.lower() not in have:
+            parts.append(term)
+            have.add(term.lower())
+    return ", ".join(parts)
+
+
+# Same de-duplicating append, used for positive prompt phrases too.
+append_prompt_terms = append_negative_terms
+
+
+# Format x resolution presets. SDXL is native around 1 megapixel;
+# larger tiers are direct-generation tests (slower, more VRAM, and the
+# model can repeat anatomy/composition outside its training sizes).
+SIZE_PRESETS = {
+    "native": {"portrait": (832, 1216), "portrait34": (864, 1152),
+               "square": (1024, 1024), "landscape": (1216, 832),
+               "wide": (1344, 768), "tall": (768, 1344)},
+    "large": {"portrait": (1088, 1600), "portrait34": (1152, 1536),
+              "square": (1408, 1408), "landscape": (1600, 1088),
+              "wide": (1920, 1080), "tall": (1080, 1920)},
+    "xl": {"portrait": (1440, 2160), "portrait34": (1536, 2048),
+           "square": (1920, 1920), "landscape": (2160, 1440),
+           "wide": (2560, 1440), "tall": (1440, 2560)},
+    "uhd": {"portrait": (2160, 3240), "portrait34": (2432, 3240),
+            "square": (2880, 2880), "landscape": (3240, 2160),
+            "wide": (3840, 2160), "tall": (2160, 3840)},
+}
+
+# Age-ambiguous / minor terms are blocked in BOTH modes. Fictional adults only.
+BLOCKED_ALWAYS = [
+    "teen", "teenager", "underage", "minor", "child", "kid", "schoolgirl",
+    "schoolboy", "young girl", "young boy", "little girl", "little boy",
+    "loli", "shota", "preteen", "jailbait",
+]
+# Explicit terms blocked only in SFW mode (kept short and non-graphic).
+BLOCKED_SFW = [
+    "nude", "naked", "nudity", "topless", "bottomless", "explicit",
+    "erotic", "lingerie", "bikini", "underwear", "cleavage",
+]
+
+state = {"mode": "adult"}  # adult-focused prototype; hotkey switches to SFW
+progress_state = {"active": False, "prompt_id": None, "value": 0, "max": 0,
+                  "node": None, "phase": "idle", "started_at": None}
+# Continuous generation job (server-side loop, v0.18.4): runs in a thread so
+# closing the browser tab does not orphan it; stop via /api/generate/stop.
+continuous_state = {"running": False, "generated": 0, "stop_requested": False,
+                    "error": None, "started_at": None, "last_item_id": None,
+                    "phase": "idle", "quality": "standard",
+                    "auto_refine_passes": 0, "pose": None,
+                    "vary_pose": False}
+continuous_lock = threading.Lock()
+
+
+def _ws_recv_exact(sock, n):
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise ConnectionError("websocket closed")
+        data += chunk
+    return data
+
+
+def _ws_read_frame(sock):
+    first, second = _ws_recv_exact(sock, 2)
+    fin = bool(first & 0x80)
+    opcode = first & 0x0F
+    masked = bool(second & 0x80)
+    length = second & 0x7F
+    if length == 126:
+        length = struct.unpack(">H", _ws_recv_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack(">Q", _ws_recv_exact(sock, 8))[0]
+    mask = _ws_recv_exact(sock, 4) if masked else None
+    payload = _ws_recv_exact(sock, length) if length else b""
+    if mask:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return fin, opcode, payload
+
+
+def _progress_ws_thread(client_id):
+    """Listen to ComfyUI's websocket for sampler progress (stdlib only)."""
+    try:
+        base = current_comfy_url()
+        if not base:
+            return
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme != "http":
+            # Raw-socket progress listener is plain HTTP only (local or an
+            # SSH tunnel). HTTPS tunnel: progress is best-effort, skip it.
+            return
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        sock = socket.create_connection((host, port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        request = (
+            f"GET /ws?clientId={client_id} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        sock.sendall(request.encode())
+        response = b""
+        while b"\r\n\r\n" not in response:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return
+            response += chunk
+        if b"101" not in response.split(b"\r\n", 1)[0]:
+            return
+        sock.settimeout(960)
+        fragments = b""
+        while progress_state.get("active"):
+            fin, opcode, payload = _ws_read_frame(sock)
+            if opcode == 8:  # close
+                break
+            if opcode in (9, 10):  # ping/pong
+                continue
+            if opcode == 2:  # binary preview image; not needed
+                continue
+            fragments += payload
+            if not fin:
+                continue
+            raw, fragments = fragments, b""
+            try:
+                msg = json.loads(raw.decode("utf-8"))
+            except Exception:
+                continue
+            data = msg.get("data") or {}
+            if msg.get("type") == "progress":
+                progress_state.update({
+                    "value": data.get("value", 0), "max": data.get("max", 0),
+                    "node": data.get("node"), "phase": "sampling"})
+            elif msg.get("type") == "executing":
+                progress_state.update({"node": data.get("node"),
+                                       "phase": "working"})
+            elif msg.get("type") in ("execution_success", "execution_error"):
+                progress_state["phase"] = msg["type"].replace("execution_", "")
+        sock.close()
+    except Exception:
+        # Progress is best-effort; generation polling still works without it.
+        pass
+
+
+
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_FILE.exists():
+        try:
+            cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            pass
+    return cfg
+
+
+CONFIG = load_config()
+
+
+def save_config():
+    CONFIG_FILE.write_text(json.dumps(CONFIG, indent=2, sort_keys=True) + "\n",
+                           encoding="utf-8")
+
+
+def engine_mode():
+    return "remote" if CONFIG.get("engine_mode") == "remote" else "local"
+
+
+def validate_remote_url(raw, allow_empty=True):
+    """Return (clean_url, warning) or raise ValueError with a plain message."""
+    url = str(raw or "").strip()
+    if not url:
+        if allow_empty:
+            return "", None
+        raise ValueError("Enter a Remote ComfyUI URL first, for example "
+                         "http://127.0.0.1:18188 if you use an SSH tunnel.")
+    if any(ch.isspace() for ch in url):
+        raise ValueError("The Remote ComfyUI URL cannot contain spaces.")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("The Remote ComfyUI URL must start with http:// or https://.")
+    if parsed.username or parsed.password:
+        raise ValueError("Do not put a username or password in the Remote "
+                         "ComfyUI URL. Use an SSH tunnel or an https tunnel "
+                         "address instead, and keep credentials out of the URL.")
+    if not parsed.hostname:
+        raise ValueError("The Remote ComfyUI URL needs a host, for example "
+                         "http://127.0.0.1:18188.")
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise ValueError("The port in the Remote ComfyUI URL is not valid.")
+    clean = urllib.parse.urlunparse(
+        (parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", "", ""))
+    host = parsed.hostname.lower()
+    is_local = host in ("localhost", "::1") or host.startswith("127.")
+    warning = None
+    if parsed.scheme == "http" and not is_local:
+        warning = ("Warning: that is a plain http address on the internet. "
+                   "ComfyUI has no login of its own, so an SSH tunnel "
+                   "(http://127.0.0.1:18188) or an https tunnel is strongly "
+                   "recommended. The address was saved anyway.")
+    return clean, warning
+
+
+def current_comfy_url():
+    """The ComfyUI base URL all generation/status code must use right now."""
+    if engine_mode() == "remote":
+        try:
+            clean, _ = validate_remote_url(CONFIG.get("remote_comfy_url", ""))
+        except ValueError:
+            return ""
+        return clean
+    return str(CONFIG.get("comfy_url") or "http://127.0.0.1:8188").rstrip("/")
+
+
+def comfy_url_label():
+    return current_comfy_url() or "(no Remote ComfyUI URL saved)"
+
+
+def remote_session_info():
+    started = CONFIG.get("remote_session_started_at")
+    try:
+        rate = float(CONFIG.get("remote_hourly_rate") or 0)
+    except Exception:
+        rate = 0.0
+    elapsed = None
+    cost = None
+    if engine_mode() == "remote" and isinstance(started, (int, float)):
+        elapsed = max(0, int(time.time() - started))
+        cost = round(max(0.0, remote_usage_cost_total()
+                         - _config_float("remote_session_cost_snapshot", 0.0)), 4)
+    return {"hourly_rate": rate, "session_started_at": started,
+            "elapsed_seconds": elapsed, "estimated_cost": cost}
+
+
+def _config_float(key, default=0.0):
+    try:
+        return float(CONFIG.get(key) if CONFIG.get(key) is not None else default)
+    except Exception:
+        return default
+
+
+# --- Per-category remote usage ledger (v0.19.7) ---
+# Remote time is attributed to the kind of work being done. Image jobs
+# (generate/refine/detail/upscale/inpaint/blend/continuous) bank as
+# "image"; remote time outside a job banks as "other" (idle/other), so
+# the balance estimate still counts every remote minute exactly once.
+# Video/chat/voice/3D/custom categories can be logged manually until
+# those features exist. Each category may carry its own $/hr rate;
+# rate=None means "use the engine hourly rate".
+USAGE_CATEGORY_DEFAULTS = [
+    {"id": "image", "name": "Image generation", "rate": None, "custom": False},
+    {"id": "video", "name": "Video", "rate": None, "custom": False},
+    {"id": "chat", "name": "Chat", "rate": None, "custom": False},
+    {"id": "voice", "name": "Voice", "rate": None, "custom": False},
+    {"id": "3d", "name": "3D", "rate": None, "custom": False},
+    {"id": "other", "name": "Other / idle", "rate": None, "custom": False},
+]
+_usage_lock = threading.Lock()
+_usage_job_depth = 0
+
+
+def _usage_categories():
+    """Normalized category list from config, migrating the v0.19.6
+    single-figure ledger into Other / idle on first use."""
+    raw = CONFIG.get("remote_usage_categories")
+    cats = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict) or not entry.get("id"):
+                continue
+            try:
+                seconds = max(0.0, float(entry.get("seconds") or 0))
+                cost = max(0.0, float(entry.get("cost") or 0))
+                rate = entry.get("rate")
+                rate = None if rate in (None, "") else max(0.0, float(rate))
+            except Exception:
+                continue
+            cats.append({"id": str(entry["id"])[:40],
+                         "name": str(entry.get("name") or entry["id"])[:60],
+                         "rate": rate, "custom": bool(entry.get("custom")),
+                         "seconds": seconds, "cost": cost})
+    have = {c["id"] for c in cats}
+    for default in USAGE_CATEGORY_DEFAULTS:
+        if default["id"] not in have:
+            cats.append(dict(default, seconds=0.0, cost=0.0))
+    # Keep built-ins in their canonical order, customs after Other.
+    order = {d["id"]: i for i, d in enumerate(USAGE_CATEGORY_DEFAULTS)}
+    cats.sort(key=lambda c: (order.get(c["id"], 99), c["name"].lower()))
+    if not isinstance(raw, list):
+        # Migration: preserve the old banked total so the balance
+        # estimate does not jump when upgrading.
+        old_total = _config_float("remote_usage_cost_total", 0.0)
+        if old_total > 0:
+            other = next(c for c in cats if c["id"] == "other")
+            rate = _config_float("remote_hourly_rate", 0.0)
+            other["cost"] += old_total
+            other["seconds"] += (old_total / rate * 3600.0) if rate > 0 else 0.0
+        CONFIG["remote_usage_categories"] = cats
+    else:
+        CONFIG["remote_usage_categories"] = cats
+    return cats
+
+
+def _category_rate(cat):
+    return (_config_float("remote_hourly_rate", 0.0)
+            if cat.get("rate") is None else float(cat["rate"]))
+
+
+def _banked_usage_cost():
+    return sum(c["cost"] for c in _usage_categories())
+
+
+def _live_segment(now=None):
+    """(category_id, seconds, cost) for the current remote segment."""
+    now = time.time() if now is None else now
+    started = CONFIG.get("remote_usage_segment_started_at")
+    if engine_mode() != "remote" or not isinstance(started, (int, float)):
+        return None, 0.0, 0.0
+    cat_id = str(CONFIG.get("remote_usage_segment_category") or "other")
+    cats = {c["id"]: c for c in _usage_categories()}
+    cat = cats.get(cat_id) or cats["other"]
+    seconds = max(0.0, now - started)
+    return cat["id"], seconds, _category_rate(cat) * seconds / 3600.0
+
+
+def _bank_live_segment(now=None):
+    """Fold the live remote segment into its category ledger."""
+    now = time.time() if now is None else now
+    cat_id, seconds, cost = _live_segment(now)
+    if cat_id is not None and seconds > 0:
+        for cat in _usage_categories():
+            if cat["id"] == cat_id:
+                cat["seconds"] += seconds
+                cat["cost"] += cost
+                break
+    CONFIG["remote_usage_cost_total"] = _banked_usage_cost()
+    CONFIG["remote_usage_segment_started_at"] = now if engine_mode() == "remote" else None
+    return cat_id, seconds, cost
+
+
+def remote_usage_cost_total(now=None):
+    """Accumulated estimated remote cost across all categories: banked
+    ledger plus the live segment. Survives Local/Remote flips and is
+    the figure the balance estimate subtracts from."""
+    now = time.time() if now is None else now
+    _cat, _sec, live_cost = _live_segment(now)
+    return _banked_usage_cost() + live_cost
+
+
+@contextlib.contextmanager
+def usage_job(category="image"):
+    """Attribute remote time spent in a job to a usage category.
+    Nested image jobs (generate -> auto-refine/detail) count once, as
+    one continuous image segment. No-op cost-wise in Local mode."""
+    global _usage_job_depth
+    with _usage_lock:
+        outermost = _usage_job_depth == 0
+        _usage_job_depth += 1
+        if outermost and engine_mode() == "remote":
+            _bank_live_segment()
+            CONFIG["remote_usage_segment_category"] = category
+            CONFIG["remote_usage_segment_started_at"] = time.time()
+            save_config()
+    try:
+        yield
+    finally:
+        with _usage_lock:
+            _usage_job_depth = max(0, _usage_job_depth - 1)
+            if _usage_job_depth == 0 and engine_mode() == "remote":
+                _bank_live_segment()
+                CONFIG["remote_usage_segment_category"] = "other"
+                CONFIG["remote_usage_segment_started_at"] = time.time()
+                save_config()
+
+
+def usage_job_decorator(category="image"):
+    def wrap(fn):
+        def inner(*args, **kwargs):
+            with usage_job(category):
+                return fn(*args, **kwargs)
+        inner.__name__ = fn.__name__
+        return inner
+    return wrap
+
+
+def _fmt_duration(seconds):
+    seconds = max(0.0, float(seconds or 0))
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    if seconds < 86400:
+        return f"{seconds / 3600:.2f} hr"
+    return f"{seconds / 86400:.2f} days"
+
+
+def remote_usage_info(now=None, estimated_balance=None):
+    """Per-category breakdown + totals + runway for the Admin panel."""
+    now = time.time() if now is None else now
+    live_id, live_seconds, live_cost = _live_segment(now)
+    rows = []
+    total_seconds = total_cost = 0.0
+    for cat in _usage_categories():
+        seconds, cost = cat["seconds"], cat["cost"]
+        if cat["id"] == live_id:
+            seconds += live_seconds
+            cost += live_cost
+        total_seconds += seconds
+        total_cost += cost
+        rows.append({"id": cat["id"], "name": cat["name"],
+                     "rate": cat["rate"], "effective_rate": round(_category_rate(cat), 4),
+                     "custom": cat["custom"], "seconds": round(seconds, 1),
+                     "minutes": round(seconds / 60.0, 2),
+                     "hours": round(seconds / 3600.0, 4),
+                     "days": round(seconds / 86400.0, 4),
+                     "duration_label": _fmt_duration(seconds),
+                     "cost": round(cost, 4),
+                     "live": cat["id"] == live_id})
+    storage_hr = _config_float("remote_storage_monthly", 7.0) / (30.4375 * 24.0)
+    current_rate = 0.0
+    if live_id:
+        current_rate = next(r["effective_rate"] for r in rows if r["id"] == live_id)
+    burn = (current_rate if engine_mode() == "remote" else 0.0) + storage_hr
+    runway_hours = None
+    if estimated_balance is not None and burn > 0:
+        runway_hours = max(0.0, float(estimated_balance)) / burn
+    blended = (total_cost / (total_seconds / 3600.0)) if total_seconds > 0 else None
+    return {"usage_categories": rows,
+            "usage_total_seconds": round(total_seconds, 1),
+            "usage_total_duration": _fmt_duration(total_seconds),
+            "usage_total_cost": round(total_cost, 4),
+            "usage_current_category": live_id,
+            "usage_current_rate": round(current_rate, 4),
+            "usage_burn_rate_hourly": round(burn, 6),
+            "usage_blended_rate_hourly": round(blended, 4) if blended else None,
+            "runway_hours": round(runway_hours, 2) if runway_hours is not None else None,
+            "runway_days": round(runway_hours / 24.0, 2) if runway_hours is not None else None,
+            "runway_label": (_fmt_duration(runway_hours * 3600.0)
+                             if runway_hours is not None else None)}
+
+
+def save_usage_rates(body):
+    """Save editable per-category rates / custom rows. Banks the live
+    segment first so a rate change never reprices time already spent."""
+    incoming = body.get("categories")
+    if not isinstance(incoming, list) or not incoming:
+        raise ValueError("No usage categories were sent to save.")
+    if len(incoming) > 30:
+        raise ValueError("Too many usage categories (30 max).")
+    with _usage_lock:
+        _bank_live_segment()
+        existing = {c["id"]: c for c in _usage_categories()}
+        seen = set()
+        for entry in incoming:
+            if not isinstance(entry, dict):
+                raise ValueError("Each usage category needs a name and a rate.")
+            name = str(entry.get("name") or "").strip()[:60]
+            if not name:
+                raise ValueError("Every usage category needs a name.")
+            cat_id = str(entry.get("id") or "").strip().lower()
+            if not cat_id:
+                cat_id = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "custom"
+            if cat_id in seen:
+                raise ValueError("Duplicate usage category: " + name)
+            seen.add(cat_id)
+            rate = entry.get("rate")
+            if rate in (None, ""):
+                rate = None
+            else:
+                try:
+                    rate = float(rate)
+                except Exception:
+                    raise ValueError(f"Rate for {name} must be a number, for example 0.59.")
+                if rate < 0 or rate > 1000:
+                    raise ValueError(f"Rate for {name} must be between 0 and 1000 dollars per hour.")
+            if cat_id in existing:
+                existing[cat_id]["name"] = name
+                existing[cat_id]["rate"] = rate
+            else:
+                existing[cat_id] = {"id": cat_id, "name": name, "rate": rate,
+                                    "custom": True, "seconds": 0.0, "cost": 0.0}
+        # Built-ins can never be deleted; customs omitted from the
+        # submitted table are removed (their past cost is folded into
+        # Other so the balance estimate does not jump).
+        kept = []
+        for cat in existing.values():
+            if cat["custom"] and cat["id"] not in seen:
+                other = existing["other"]
+                other["seconds"] += cat["seconds"]
+                other["cost"] += cat["cost"]
+            else:
+                kept.append(cat)
+        CONFIG["remote_usage_categories"] = kept
+        CONFIG["remote_usage_cost_total"] = _banked_usage_cost()
+        if engine_mode() == "remote":
+            CONFIG["remote_usage_segment_started_at"] = time.time()
+        save_config()
+    payload = engine_mode_payload()
+    payload["message"] = "Usage rates saved. New rates apply from now on; past usage keeps the cost it was banked at."
+    return payload
+
+
+def log_manual_usage(body):
+    """Log past/future-feature usage by hand (video/chat/voice/3D/custom
+    until those features bank their own time automatically)."""
+    cat_id = str(body.get("category") or "").strip()
+    try:
+        minutes = float(body.get("minutes"))
+    except Exception:
+        raise ValueError("Enter how many minutes to log, for example 30.")
+    if minutes <= 0 or minutes > 100000:
+        raise ValueError("Minutes to log must be between 0 and 100000.")
+    with _usage_lock:
+        cats = {c["id"]: c for c in _usage_categories()}
+        cat = cats.get(cat_id)
+        if not cat:
+            raise ValueError("Pick a usage category to log time against.")
+        seconds = minutes * 60.0
+        cost = _category_rate(cat) * seconds / 3600.0
+        cat["seconds"] += seconds
+        cat["cost"] += cost
+        CONFIG["remote_usage_cost_total"] = _banked_usage_cost()
+        save_config()
+    payload = engine_mode_payload()
+    payload["message"] = (f"Logged {minutes:g} minutes of {cat['name']} "
+                          f"(estimated ${cost:.2f} at ${_category_rate(cat):.2f}/hr).")
+    return payload
+
+
+def remote_balance_info(now=None):
+    """Estimated remaining provider balance (estimate only).
+
+    Estimated = balance the user typed in
+                - remote GPU usage cost since they typed it
+                - storage accrual since they typed it
+    Storage accrues whether Local or Remote is selected (the parked
+    models keep costing a little); GPU usage only accrues in Remote.
+    The provider's own balance figure is always the truth.
+    """
+    now = time.time() if now is None else now
+    storage_monthly = _config_float("remote_storage_monthly", 7.0)
+    amount = CONFIG.get("remote_balance_amount")
+    set_at = CONFIG.get("remote_balance_set_at")
+    info = {"balance_amount": amount, "balance_set_at": set_at,
+            "storage_monthly": storage_monthly,
+            "estimated_balance": None, "usage_since_set": None,
+            "storage_since_set": None, "low_balance": False,
+            "negative_balance": False}
+    if isinstance(amount, (int, float)) and isinstance(set_at, (int, float)):
+        usage = max(0.0, remote_usage_cost_total(now)
+                    - _config_float("remote_balance_cost_snapshot", 0.0))
+        storage = storage_monthly * max(0.0, now - set_at) / (30.4375 * 86400.0)
+        estimated = float(amount) - usage - storage
+        info.update({"estimated_balance": round(estimated, 4),
+                     "usage_since_set": round(usage, 4),
+                     "storage_since_set": round(storage, 4),
+                     "low_balance": estimated < 5,
+                     "negative_balance": estimated < 0})
+    info.update(remote_usage_info(now, info.get("estimated_balance")))
+    return info
+
+
+def set_remote_balance(body):
+    """Record the user's current provider balance and reconcile.
+
+    Setting a balance snapshots the usage ledger, so the estimate
+    counts only usage/storage from this moment on. Re-setting any
+    time (after topping up, or to correct drift) resets the estimate
+    to the provider's real figure.
+    """
+    try:
+        amount = float(body.get("balance"))
+    except Exception:
+        raise ValueError("Enter your current remote balance as a number, "
+                         "for example 25 or 25.50.")
+    if amount < 0 or amount > 100000:
+        raise ValueError("Balance must be between 0 and 100000 dollars.")
+    storage = _config_float("remote_storage_monthly", 7.0)
+    if "storage_monthly" in body and body.get("storage_monthly") not in (None, ""):
+        try:
+            storage = float(body.get("storage_monthly"))
+        except Exception:
+            raise ValueError("Storage cost must be a number, for example 7.")
+        if storage < 0 or storage > 1000:
+            raise ValueError("Storage cost must be between 0 and 1000 dollars per month.")
+    CONFIG["remote_balance_amount"] = amount
+    CONFIG["remote_balance_set_at"] = time.time()
+    CONFIG["remote_storage_monthly"] = storage
+    CONFIG["remote_balance_cost_snapshot"] = remote_usage_cost_total()
+    save_config()
+    payload = engine_mode_payload()
+    payload["message"] = (f"Remote balance set to ${amount:.2f}. The estimated "
+                          "balance will count down with remote usage and "
+                          "storage from here; set it again any time to "
+                          "reconcile with the provider.")
+    return payload
+
+
+def engine_mode_payload():
+    url = current_comfy_url()
+    warning = None
+    if engine_mode() == "remote":
+        try:
+            _, warning = validate_remote_url(CONFIG.get("remote_comfy_url", ""))
+        except ValueError as e:
+            warning = str(e)
+        if not url and not warning:
+            warning = ("Remote is selected but no Remote ComfyUI URL is saved "
+                       "yet. Paste the tunnel address and Save, or switch "
+                       "back to Local.")
+    payload = {"mode": engine_mode(), "url": url,
+               "local_url": CONFIG.get("comfy_url"),
+               "remote_url": CONFIG.get("remote_comfy_url", ""),
+               "warning": warning}
+    payload.update(remote_session_info())
+    payload.update(remote_balance_info())
+    return payload
+
+
+def set_engine_mode(body):
+    mode = str(body.get("mode") or engine_mode()).lower()
+    if mode not in ("local", "remote"):
+        raise ValueError("Engine mode must be local or remote.")
+    remote_url = CONFIG.get("remote_comfy_url", "")
+    warning = None
+    if "remote_url" in body:
+        remote_url, warning = validate_remote_url(body.get("remote_url"))
+    rate = CONFIG.get("remote_hourly_rate", 0)
+    if "hourly_rate" in body:
+        try:
+            rate = float(body.get("hourly_rate") or 0)
+        except Exception:
+            raise ValueError("Hourly rate must be a number, for example 0.49.")
+        if rate < 0 or rate > 1000:
+            raise ValueError("Hourly rate must be between 0 and 1000 dollars per hour.")
+    previous = engine_mode()
+    # Bank the live segment into its category ledger when leaving
+    # Remote or changing the engine rate, so the balance estimate
+    # counts every remote minute exactly once at the rate then in force.
+    started = CONFIG.get("remote_session_started_at")
+    old_rate = _config_float("remote_hourly_rate", 0.0)
+    if previous == "remote" and (mode == "local" or rate != old_rate):
+        with _usage_lock:
+            _bank_live_segment()
+        started = None
+    CONFIG["engine_mode"] = mode
+    CONFIG["remote_comfy_url"] = remote_url
+    CONFIG["remote_hourly_rate"] = rate
+    if mode == "remote" and (previous != "remote" or not started):
+        CONFIG["remote_session_started_at"] = time.time()
+        CONFIG["remote_usage_segment_category"] = "other"
+        CONFIG["remote_usage_segment_started_at"] = time.time()
+        CONFIG["remote_session_cost_snapshot"] = remote_usage_cost_total()
+    elif mode == "local":
+        CONFIG["remote_session_started_at"] = None
+        CONFIG["remote_usage_segment_started_at"] = None
+    save_config()
+    payload = engine_mode_payload()
+    if warning:
+        payload["warning"] = warning
+    payload["message"] = ("Remote engine selected. Generation will go to " +
+                          (remote_url or "the remote URL once you save one") + "."
+                          if mode == "remote" else
+                          "Local engine selected. Generation will use this laptop's ComfyUI.")
+    return payload
+
+
+def test_remote_connection(raw_url=None):
+    if raw_url is None:
+        raw_url = CONFIG.get("remote_comfy_url", "")
+    url, warning = validate_remote_url(raw_url, allow_empty=False)
+    req = urllib.request.Request(url + "/system_stats",
+                                 headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read(4096)
+    except Exception as e:
+        raise ConnectionError(
+            "Could not reach ComfyUI at " + url + ". Check the rented box "
+            "is running, ComfyUI is started there, and your SSH/https "
+            "tunnel is up, then test again. Detail: " + str(e))
+    return {"ok": True, "url": url, "warning": warning,
+            "message": "Connected: ComfyUI answered at " + url + "."}
+
+# --- ComfyUI engine process management (Launch / Stop / Restart buttons) ---
+comfy_process = None
+comfy_lock = threading.Lock()
+
+
+def find_comfy_dir():
+    candidates = []
+    if CONFIG.get("comfy_dir"):
+        candidates.append(Path(CONFIG["comfy_dir"]))
+    candidates += [Path(r"C:\ComfyUI\ComfyUI_windows_portable"),
+                   Path(r"C:\ComfyUI")]
+    for cand in candidates:
+        if (cand / "python_embeded" / "python.exe").exists() and \
+                (cand / "ComfyUI" / "main.py").exists():
+            return cand
+    return None
+
+
+def comfy_reachable(timeout=2):
+    try:
+        comfy_request("/system_stats", timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def engine_status():
+    global comfy_process
+    remote = engine_mode() == "remote"
+    managed = (not remote) and bool(comfy_process and comfy_process.poll() is None)
+    reachable = comfy_reachable() if current_comfy_url() else False
+    if reachable:
+        status = "running"
+    elif managed:
+        status = "starting"
+    else:
+        status = "stopped"
+    payload = {"status": status, "reachable": reachable, "managed": managed,
+               "pid": comfy_process.pid if managed else None,
+               "identity": identity_addon_status() if reachable else "unknown",
+               "detailer": detailer_status() if reachable else "unknown"}
+    payload.update(engine_mode_payload())
+    return payload
+
+
+def launch_engine():
+    global comfy_process
+    if engine_mode() == "remote":
+        raise RuntimeError("Remote engine is selected: the remote box is "
+                           "started/stopped at the provider, not from here. "
+                           "Switch to Local in Admin to launch this laptop's engine.")
+    with comfy_lock:
+        if comfy_reachable():
+            return {"status": "running",
+                    "message": "ComfyUI engine is already running."}
+        if comfy_process and comfy_process.poll() is None:
+            return {"status": "starting",
+                    "message": "ComfyUI engine is already starting; give it a minute."}
+        comfy_dir = find_comfy_dir()
+        if not comfy_dir:
+            raise RuntimeError(
+                "Could not find ComfyUI portable under C:\\ComfyUI. "
+                "Expected python_embeded\\python.exe and ComfyUI\\main.py "
+                "in C:\\ComfyUI or C:\\ComfyUI\\ComfyUI_windows_portable.")
+        parsed = urllib.parse.urlparse(CONFIG["comfy_url"])
+        cmd = [str(comfy_dir / "python_embeded" / "python.exe"), "-s",
+               str(comfy_dir / "ComfyUI" / "main.py"),
+               "--windows-standalone-build", "--lowvram",
+               "--preview-method", "none",
+               "--listen", parsed.hostname or "127.0.0.1",
+               "--port", str(parsed.port or 8188)]
+        kwargs = {"cwd": str(comfy_dir)}
+        if os.name == "nt":
+            # Visible console window, same as the batch file, so logs show.
+            kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+        comfy_process = subprocess.Popen(cmd, **kwargs)
+        return {"status": "starting", "pid": comfy_process.pid,
+                "message": "Launching ComfyUI engine in low-VRAM mode. "
+                           "A black console window will open; first start "
+                           "can take a minute."}
+
+
+def _windows_pid_on_port(port):
+    """PID listening on the ComfyUI port, verified as a ComfyUI process."""
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].upper() == "TCP" and \
+                parts[1].endswith(":" + str(port)) and \
+                parts[3].upper() == "LISTENING":
+            pid = parts[4]
+            # Verify it really is ComfyUI before ever killing anything.
+            try:
+                ps = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command",
+                     f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
+                    capture_output=True, text=True, timeout=15).stdout
+            except Exception:
+                return None
+            if "ComfyUI" in ps and "main.py" in ps:
+                return int(pid)
+            return None
+    return None
+
+
+def stop_engine():
+    global comfy_process
+    if engine_mode() == "remote":
+        raise RuntimeError("Remote engine is selected: the remote box is "
+                           "started/stopped at the provider, not from here. "
+                           "Switch to Local in Admin to stop this laptop's engine.")
+    with comfy_lock:
+        pid = None
+        if comfy_process and comfy_process.poll() is None:
+            pid = comfy_process.pid
+        elif os.name == "nt":
+            parsed = urllib.parse.urlparse(CONFIG["comfy_url"])
+            pid = _windows_pid_on_port(parsed.port or 8188)
+        if not pid:
+            if comfy_reachable():
+                raise RuntimeError(
+                    "ComfyUI is running but this dashboard could not verify "
+                    "its process, so it will not kill anything blindly. "
+                    "Close the ComfyUI black window manually this once; "
+                    "engines launched with the Launch button can be stopped here.")
+            return {"status": "stopped",
+                    "message": "ComfyUI engine is already stopped."}
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, text=True, timeout=30)
+        elif comfy_process and comfy_process.poll() is None:
+            comfy_process.terminate()
+        comfy_process = None
+        progress_state.update({"active": False, "phase": "idle"})
+        return {"status": "stopped",
+                "message": "ComfyUI engine stopped. Its console window "
+                           "should close; the dashboard stays open."}
+
+
+# --- Owners (v0.18.1) ---
+# Every character and gallery image carries an owner {username, user_id}
+# so Admin can search by username/user ID. Single-user for now: everything
+# existing is backfilled to "admin" and everything new is stamped admin,
+# until real multi-user accounts arrive.
+DEFAULT_OWNER = {"username": "admin", "user_id": "admin"}
+
+
+def normalize_owner(owner):
+    if isinstance(owner, dict):
+        username = str(owner.get("username") or "").strip()[:64]
+        user_id = str(owner.get("user_id") or "").strip()[:64]
+        if username and user_id:
+            return {"username": username, "user_id": user_id}
+    return dict(DEFAULT_OWNER)
+
+
+def ensure_owner(record):
+    """Backfill/normalize owner in place; True if the record changed."""
+    owner = normalize_owner(record.get("owner"))
+    if record.get("owner") != owner:
+        record["owner"] = owner
+        return True
+    return False
+
+
+def owner_matches(record, query):
+    q = str(query or "").strip().lower()
+    if not q:
+        return True
+    owner = normalize_owner(record.get("owner"))
+    return q in owner["username"].lower() or q in owner["user_id"].lower()
+
+
+def load_gallery():
+    if GALLERY_FILE.exists():
+        try:
+            items = json.loads(GALLERY_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(items, list):
+            return []
+        changed = False
+        for item in items:
+            if isinstance(item, dict):
+                changed = ensure_owner(item) or changed
+        if changed:
+            save_gallery(items)
+        return items
+    return []
+
+
+def png_dimensions(path):
+    """(width, height) from a PNG header, or None. No image library needed."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if len(head) == 24 and head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+            return (int.from_bytes(head[16:20], "big"),
+                    int.from_bytes(head[20:24], "big"))
+    except Exception:
+        pass
+    return None
+
+
+def enrich_gallery_items(items):
+    """Fill width/height from the actual PNG for older gallery items."""
+    out = []
+    for item in items:
+        item = dict(item)
+        if not item.get("width") or not item.get("height"):
+            dims = png_dimensions(IMAGES / Path(item.get("file", "")).name)
+            if dims:
+                item["width"], item["height"] = dims
+        out.append(item)
+    return out
+
+
+def save_gallery(items):
+    DATA.mkdir(parents=True, exist_ok=True)
+    GALLERY_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+# --- Character library (v0.14.0) ---
+# Characters live in data/characters.json, so the updater (which never
+# touches data/) preserves them across versions. A character is the
+# portable identity asset: presets + face spec + personality/backstory +
+# default portrait + identity reference, with LoRA filename/trigger word
+# placeholders for the future trained-character workflow.
+characters_lock = threading.Lock()
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def load_characters():
+    if CHARACTERS_FILE.exists():
+        try:
+            data = json.loads(CHARACTERS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(data, list):
+            return []
+        changed = False
+        for char in data:
+            if isinstance(char, dict):
+                changed = ensure_owner(char) or changed
+        if changed:
+            save_characters(data)
+        return data
+    return []
+
+
+def save_characters(items):
+    DATA.mkdir(parents=True, exist_ok=True)
+    CHARACTERS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def _cap_text(value, limit):
+    return str(value or "")[:limit]
+
+
+def _clean_str_dict(value, max_keys=32, key_limit=64, val_limit=300):
+    """Presets/spec are small dicts of strings (preset values may be
+    {choice, value, prompt} dicts). Keep only JSON-safe, capped data."""
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for k, v in list(value.items())[:max_keys]:
+        key = str(k)[:key_limit]
+        if isinstance(v, dict):
+            out[key] = {str(kk)[:key_limit]: _cap_text(vv, val_limit)
+                        for kk, vv in list(v.items())[:8]
+                        if isinstance(vv, (str, int, float))}
+        elif isinstance(v, (str, int, float)):
+            out[key] = _cap_text(v, val_limit)
+    return out
+
+
+def sanitize_character(body, existing=None):
+    if not isinstance(body, dict):
+        raise ValueError("Character data must be an object.")
+    gallery_ids = {i.get("id") for i in load_gallery()}
+    name = _cap_text(body.get("name"), 100).strip() or "Untitled character"
+    age = body.get("age")
+    if age in (None, ""):
+        age = None
+    else:
+        try:
+            age = int(age)
+        except Exception:
+            raise ValueError("Age must be a number.")
+        if age < 21 or age > 120:
+            raise ValueError("Characters must be clearly fictional adults: age must be 21 or older.")
+    def image_ref(field):
+        value = body.get(field)
+        if value in (None, ""):
+            return None
+        value = str(value)
+        if not _ID_RE.match(value):
+            raise ValueError(f"Invalid {field}.")
+        if value not in gallery_ids:
+            raise ValueError(f"Selected {field} was not found in the gallery.")
+        return value
+    lora = body.get("lora_filename")
+    lora = Path(str(lora)).name[:200] if lora else None
+    now = int(time.time())
+    return {
+        "id": (existing or {}).get("id") or str(uuid.uuid4()),
+        "name": name,
+        "age": age,
+        "presets": _clean_str_dict(body.get("presets")),
+        "spec": _clean_str_dict(body.get("spec")),
+        "personality": _cap_text(body.get("personality"), 8000),
+        "backstory": _cap_text(body.get("backstory"), 8000),
+        "likes": _cap_text(body.get("likes"), 2000),
+        "dislikes": _cap_text(body.get("dislikes"), 2000),
+        "default_portrait_id": image_ref("default_portrait_id"),
+        "reference_id": image_ref("reference_id"),
+        "lora_filename": lora or None,
+        "lora_trigger": _cap_text(body.get("lora_trigger"), 100).strip() or None,
+        "owner": normalize_owner(body.get("owner") or (existing or {}).get("owner")),
+        "created_at": (existing or {}).get("created_at") or now,
+        "updated_at": now,
+    }
+
+
+def enrich_character(char):
+    """Add portrait/reference file info, respecting SFW mode: an
+    NSFW-flagged portrait/reference is hidden (no file served) in SFW."""
+    out = dict(char)
+    ensure_owner(out)
+    gallery_items = load_gallery()
+    gallery = {i.get("id"): i for i in gallery_items}
+    # Derived, not stored on the character: images point at her via
+    # character_id, so the count can never drift from the gallery.
+    out["image_count"] = sum(1 for i in gallery_items
+                             if i.get("character_id") == char.get("id"))
+    for field, prefix in (("default_portrait_id", "portrait"),
+                          ("reference_id", "reference")):
+        item = gallery.get(char.get(field))
+        hidden = bool(item) and state["mode"] == "sfw" and item.get("rating") != "sfw"
+        out[prefix + "_file"] = None if (not item or hidden) else item.get("file")
+        out[prefix + "_hidden"] = hidden
+        out[prefix + "_rating"] = item.get("rating") if item else None
+    return out
+
+
+# --- Knowledge files (v0.15.0) ---
+# Plain-text files attached to a character under data/knowledge/<id>/.
+# No embeddings yet: stored chunk-friendly for future chat retrieval,
+# with simple substring search now. Updater never touches data/.
+KNOWLEDGE_EXTS = {".txt", ".md", ".csv", ".json"}
+KNOWLEDGE_MAX_BYTES = 20 * 1024 * 1024
+IMPORT_MAX_BYTES = 25 * 1024 * 1024
+
+def knowledge_dir(char_id):
+    if not _ID_RE.match(str(char_id or "")):
+        raise ValueError("Invalid character id.")
+    return KNOWLEDGE / str(char_id)
+
+def sanitize_knowledge_name(filename):
+    name = Path(urllib.parse.unquote(str(filename or ""))).name
+    ext = Path(name).suffix.lower()
+    if ext not in KNOWLEDGE_EXTS:
+        raise ValueError("Knowledge files must be .txt, .md, .csv, or .json for now (PDF support comes later).")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).stem).strip("._")[:120] or "knowledge"
+    return stem + ext
+
+def character_exists(char_id):
+    return any(c.get("id") == char_id for c in load_characters())
+
+def list_knowledge(char_id):
+    d = knowledge_dir(char_id)
+    out = []
+    if d.exists():
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.suffix.lower() in KNOWLEDGE_EXTS:
+                try:
+                    text = f.read_text(encoding="utf-8", errors="ignore")
+                except Exception:
+                    text = ""
+                out.append({"name": f.name, "size": f.stat().st_size,
+                            "chars": len(text)})
+    return out
+
+def search_knowledge(char_id, query, cap=20):
+    q = str(query or "").strip()
+    if not q:
+        raise ValueError("Type something to search for.")
+    d = knowledge_dir(char_id)
+    results = []
+    low_q = q.lower()
+    if d.exists():
+        for f in sorted(d.iterdir()):
+            if not (f.is_file() and f.suffix.lower() in KNOWLEDGE_EXTS):
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            low = text.lower()
+            start = 0
+            while len(results) < cap:
+                idx = low.find(low_q, start)
+                if idx < 0:
+                    break
+                lo = max(0, idx - 120)
+                hi = min(len(text), idx + len(q) + 120)
+                snippet = ("…" if lo else "") + text[lo:hi].replace("\n", " ") + ("…" if hi < len(text) else "")
+                results.append({"file": f.name, "snippet": snippet})
+                start = idx + len(q)
+            if len(results) >= cap:
+                break
+    return results
+
+def image_dimensions(blob, ext):
+    """Best-effort (width, height) from PNG/JPEG/WebP headers, else (0,0)."""
+    try:
+        if ext == ".png" and len(blob) >= 24 and blob[12:16] == b"IHDR":
+            return (int.from_bytes(blob[16:20], "big"),
+                    int.from_bytes(blob[20:24], "big"))
+        if ext in (".jpg", ".jpeg"):
+            i = 2
+            while i + 9 < len(blob):
+                if blob[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = blob[i + 1]
+                if marker in (0xC0, 0xC1, 0xC2):
+                    return (int.from_bytes(blob[i+7:i+9], "big"),
+                            int.from_bytes(blob[i+5:i+7], "big"))
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                    i += 2
+                    continue
+                length = int.from_bytes(blob[i+2:i+4], "big")
+                if length < 2:
+                    break
+                i += 2 + length
+        if ext == ".webp" and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP":
+            kind = blob[12:16]
+            if kind == b"VP8X" and len(blob) >= 30:
+                return (int.from_bytes(blob[24:27], "little") + 1,
+                        int.from_bytes(blob[27:30], "little") + 1)
+            if kind == b"VP8L" and len(blob) >= 25:
+                bits = int.from_bytes(blob[21:25], "little")
+                return ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+            if kind == b"VP8 " and len(blob) >= 30:
+                return (int.from_bytes(blob[26:28], "little") & 0x3FFF,
+                        int.from_bytes(blob[28:30], "little") & 0x3FFF)
+    except Exception:
+        pass
+    return (0, 0)
+
+def import_image(blob, filename, rating, owner=None):
+    if not blob:
+        raise ValueError("No image data received.")
+    if len(blob) > IMPORT_MAX_BYTES:
+        raise ValueError("Image is larger than 25 MB.")
+    ext = Path(urllib.parse.unquote(str(filename or ""))).suffix.lower()
+    magic_ok = (
+        (ext == ".png" and blob[:8] == b"\x89PNG\r\n\x1a\n") or
+        (ext in (".jpg", ".jpeg") and blob[:3] == b"\xff\xd8\xff") or
+        (ext == ".webp" and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"))
+    if ext not in (".png", ".jpg", ".jpeg", ".webp") or not magic_ok:
+        raise ValueError("Import needs a real PNG, JPG, or WebP image file.")
+    if rating not in ("sfw", "nsfw"):
+        rating = "sfw" if state["mode"] == "sfw" else "nsfw"
+    width, height = image_dimensions(blob, ext)
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    name = f"{int(time.time())}_import_{uuid.uuid4().hex[:8]}{ext}"
+    (IMAGES / name).write_bytes(blob)
+    item = {
+        "id": str(uuid.uuid4()), "file": name,
+        "rating": "sfw" if rating == "sfw" else "adult",
+        "seed": 0, "prompt": "", "negative": "",
+        "character": {"name": "Imported image"},
+        "imported": True, "imported_from": Path(str(filename)).name[:200],
+        "checkpoint": "imported", "width": width, "height": height,
+        "owner": normalize_owner(owner),
+        "created_at": int(time.time()),
+    }
+    items = load_gallery()
+    items.insert(0, item)
+    save_gallery(items)
+    return item
+
+
+# --- Portable character bundle (v0.16.0) ---
+# Open export/import format: <name>.character.zip with manifest.json,
+# optional portrait.<ext>/reference.<ext>, and knowledge/<files>.
+# Characters are fictional adults 21+; SFW mode refuses to export
+# NSFW-flagged portrait/reference assets (switch to adult mode first).
+BUNDLE_FORMAT = "portable-character"
+BUNDLE_FORMAT_VERSION = 1
+BUNDLE_MAX_UNCOMPRESSED = 200 * 1024 * 1024
+BUNDLE_MAX_MANIFEST = 1024 * 1024
+BUNDLE_MAX_ENTRIES = 200
+
+def _bundle_rating(item):
+    return "sfw" if item and item.get("rating") == "sfw" else "nsfw"
+
+def export_character_bundle(char_id):
+    char = next((c for c in load_characters() if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    age = char.get("age")
+    if age is None or int(age) < 21:
+        raise ValueError("Set this character's age to 21 or older before exporting her.")
+    gallery = {i.get("id"): i for i in load_gallery()}
+    assets = {}
+    manifest = {
+        "format": BUNDLE_FORMAT,
+        "format_version": BUNDLE_FORMAT_VERSION,
+        "exported_at": int(time.time()),
+        "character": {
+            "name": char.get("name"), "age": char.get("age"),
+            "presets": char.get("presets") or {},
+            "face_spec": char.get("spec") or {},
+            "personality": char.get("personality") or "",
+            "backstory": char.get("backstory") or "",
+            "likes": char.get("likes") or "",
+            "dislikes": char.get("dislikes") or "",
+            "lora_filename": char.get("lora_filename"),
+            "lora_trigger": char.get("lora_trigger"),
+        },
+        "portrait": None, "reference": None, "knowledge": [],
+        "owner": normalize_owner(char.get("owner")),
+    }
+    for field, key in (("default_portrait_id", "portrait"),
+                       ("reference_id", "reference")):
+        item = gallery.get(char.get(field))
+        if not item:
+            continue
+        rating = _bundle_rating(item)
+        if state["mode"] == "sfw" and rating != "sfw":
+            raise PermissionError(
+                "This character's " + key + " is NSFW-flagged, so it cannot be "
+                "exported in SFW mode. Switch to adult mode (PIN) and export again.")
+        src = IMAGES / Path(item.get("file", "")).name
+        if not src.exists():
+            continue
+        ext = src.suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            continue
+        arc = key + ext
+        assets[arc] = src.read_bytes()
+        manifest[key] = {"file": arc, "rating": rating}
+    kd = knowledge_dir(char_id)
+    if kd.exists():
+        for f in sorted(kd.iterdir()):
+            if f.is_file() and f.suffix.lower() in KNOWLEDGE_EXTS:
+                assets["knowledge/" + f.name] = f.read_bytes()
+                manifest["knowledge"].append(f.name)
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        for arc, blob in assets.items():
+            z.writestr(arc, blob)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", str(char.get("name") or "character")).strip("._")[:80] or "character"
+    return buf.getvalue(), safe + ".character.zip"
+
+def _validate_bundle_entry(name):
+    if (not name or name.startswith(("/", "\\")) or "\\" in name
+            or re.match(r"^[A-Za-z]:", name)
+            or any(part in ("", ".", "..") for part in name.rstrip("/").split("/"))):
+        raise ValueError("Character bundle contains an unsafe file path: " + str(name)[:120])
+
+def import_character_bundle(blob):
+    if not blob:
+        raise ValueError("No character bundle data received.")
+    if len(blob) > BUNDLE_MAX_UNCOMPRESSED:
+        raise ValueError("Character bundle is larger than 200 MB.")
+    try:
+        z = zipfile.ZipFile(BytesIO(blob))
+        infos = z.infolist()
+    except Exception:
+        raise ValueError("That file is not a readable .character.zip bundle.")
+    if len(infos) > BUNDLE_MAX_ENTRIES:
+        raise ValueError("Character bundle contains too many files.")
+    names = []
+    total = 0
+    for info in infos:
+        _validate_bundle_entry(info.filename)
+        if info.is_dir():
+            continue
+        if info.filename in names:
+            raise ValueError("Character bundle contains a duplicate file: " + info.filename)
+        names.append(info.filename)
+        total += info.file_size
+        if total > BUNDLE_MAX_UNCOMPRESSED:
+            raise ValueError("Character bundle expands to more than 200 MB.")
+    if "manifest.json" not in names:
+        raise ValueError("Character bundle is missing manifest.json — not a portable character file.")
+    if z.getinfo("manifest.json").file_size > BUNDLE_MAX_MANIFEST:
+        raise ValueError("Character bundle manifest is too large.")
+    try:
+        manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+    except Exception:
+        raise ValueError("Character bundle manifest is not valid JSON.")
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT:
+        raise ValueError("That zip is not a portable character bundle (format mismatch).")
+    if manifest.get("format_version") != BUNDLE_FORMAT_VERSION:
+        raise ValueError("Unsupported character bundle format version: "
+                         + str(manifest.get("format_version")) + ". This studio reads version 1.")
+    cdata = manifest.get("character")
+    if not isinstance(cdata, dict):
+        raise ValueError("Character bundle manifest has no character details.")
+    age = cdata.get("age")
+    try:
+        age_ok = age is not None and 21 <= int(age) <= 120
+    except Exception:
+        age_ok = False
+    if not age_ok:
+        raise ValueError("Characters must be clearly fictional adults: bundle age must be 21 or older.")
+    # Validate assets fully before writing anything.
+    image_assets = {}
+    for key in ("portrait", "reference"):
+        spec = manifest.get(key)
+        if spec is None:
+            continue
+        if not isinstance(spec, dict) or not spec.get("file"):
+            raise ValueError("Character bundle " + key + " entry is malformed.")
+        fname = str(spec["file"])
+        _validate_bundle_entry(fname)
+        if "/" in fname or Path(fname).stem != key:
+            raise ValueError("Character bundle " + key + " must be a top-level " + key + " image file.")
+        if fname not in names:
+            raise ValueError("Character bundle is missing its " + key + " file: " + fname)
+        if z.getinfo(fname).file_size > IMPORT_MAX_BYTES:
+            raise ValueError("Character bundle " + key + " image is larger than 25 MB.")
+        data = z.read(fname)
+        ext = Path(fname).suffix.lower()
+        magic_ok = (
+            (ext == ".png" and data[:8] == b"\x89PNG\r\n\x1a\n") or
+            (ext in (".jpg", ".jpeg") and data[:3] == b"\xff\xd8\xff") or
+            (ext == ".webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
+        if ext not in (".png", ".jpg", ".jpeg", ".webp") or not magic_ok:
+            raise ValueError("Character bundle " + key + " is not a real PNG, JPG, or WebP image.")
+        rating = str(spec.get("rating", "")).lower()
+        if rating == "adult":
+            rating = "nsfw"
+        if rating not in ("sfw", "nsfw"):
+            raise ValueError("Character bundle " + key + " rating must be sfw or nsfw.")
+        image_assets[key] = (data, fname, rating)
+    knowledge_names = manifest.get("knowledge") or []
+    if not isinstance(knowledge_names, list) or not all(isinstance(n, str) for n in knowledge_names):
+        raise ValueError("Character bundle knowledge list is malformed.")
+    knowledge_files = {}
+    for entry in names:
+        if entry.startswith("knowledge/"):
+            base = entry[len("knowledge/"):]
+            if "/" in base:
+                raise ValueError("Knowledge files must sit directly in the bundle knowledge folder.")
+            clean = sanitize_knowledge_name(base)
+            if z.getinfo(entry).file_size > KNOWLEDGE_MAX_BYTES:
+                raise ValueError("Knowledge file " + base + " is larger than 20 MB.")
+            knowledge_files[clean] = z.read(entry).decode("utf-8", errors="replace")
+    for listed in knowledge_names:
+        if sanitize_knowledge_name(listed) not in knowledge_files:
+            raise ValueError("Character bundle is missing listed knowledge file: " + listed)
+    # All validation passed: create gallery items, character, knowledge.
+    bundle_owner = normalize_owner(manifest.get("owner") or cdata.get("owner"))
+    imported_ids = {}
+    for key, (data, fname, rating) in image_assets.items():
+        imported_ids[key] = import_image(data, fname, rating, owner=bundle_owner)["id"]
+    body = {
+        "name": cdata.get("name"), "age": cdata.get("age"),
+        "presets": cdata.get("presets"),
+        "spec": cdata.get("face_spec", cdata.get("spec")),
+        "personality": cdata.get("personality"),
+        "backstory": cdata.get("backstory"),
+        "likes": cdata.get("likes"), "dislikes": cdata.get("dislikes"),
+        "default_portrait_id": imported_ids.get("portrait"),
+        "reference_id": imported_ids.get("reference"),
+        "lora_filename": cdata.get("lora_filename"),
+        "lora_trigger": cdata.get("lora_trigger"),
+        "owner": bundle_owner,
+    }
+    with characters_lock:
+        char = sanitize_character(body)
+        items = load_characters()
+        items.insert(0, char)
+        save_characters(items)
+    if imported_ids:
+        items = load_gallery()
+        for item in items:
+            if item.get("id") in imported_ids.values():
+                item["character_id"] = char["id"]
+                item["character_name"] = char["name"]
+        save_gallery(items)
+    if knowledge_files:
+        d = knowledge_dir(char["id"])
+        d.mkdir(parents=True, exist_ok=True)
+        for clean, text in knowledge_files.items():
+            (d / clean).write_text(text, encoding="utf-8")
+    return enrich_character(char)
+
+
+def contains_blocked(text, terms):
+    low = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()) + " "
+    return [t for t in terms if f" {t} " in low or f" {t}s " in low]
+
+
+def comfy_request(path, payload=None, timeout=30):
+    base = current_comfy_url()
+    if not base:
+        raise ConnectionError(
+            "Remote engine is selected but no Remote ComfyUI URL is saved. "
+            "Open Admin, paste the tunnel address (for example "
+            "http://127.0.0.1:18188), Save and Test connection — or switch "
+            "back to Local.")
+    url = base + path
+    data = None
+    headers = {}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def identity_addon_status():
+    """'ready' if ComfyUI has loaded the IPAdapter nodes, else 'missing'.
+
+    Lets the dashboard tell the user whether the identity add-on install
+    worked before they spend a generation finding out. This checks the
+    node pack only; the two model files are exercised at generation time.
+    """
+    for node in ("IPAdapterUnifiedLoader", "IPAdapter"):
+        try:
+            info = json.loads(comfy_request(
+                "/object_info/" + node, timeout=5).decode("utf-8"))
+        except Exception:
+            return "missing"
+        if not isinstance(info, dict) or node not in info:
+            return "missing"
+    return "ready"
+
+
+def _collect_strings(obj, out):
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values(): _collect_strings(v, out)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj: _collect_strings(v, out)
+
+
+def detailer_status():
+    """'ready' if Impact Pack + Subpack nodes and face/hand detector
+    models are visible to ComfyUI, else 'missing'."""
+    for node in ("FaceDetailer", "UltralyticsDetectorProvider"):
+        try:
+            info = json.loads(comfy_request("/object_info/" + node, timeout=5).decode("utf-8"))
+        except Exception:
+            return "missing"
+        if not isinstance(info, dict) or node not in info:
+            return "missing"
+        if node == "UltralyticsDetectorProvider":
+            strings = []
+            _collect_strings(info, strings)
+            joined = " ".join(strings)
+            if "face_yolov8m.pt" not in joined or "hand_yolov8s.pt" not in joined:
+                return "missing"
+    return "ready"
+
+
+def upload_bytes_to_comfy(blob, filename):
+    boundary = "----prototype" + uuid.uuid4().hex
+    body = b""
+    body += f"--{boundary}\r\n".encode()
+    body += f'Content-Disposition: form-data; name="image"; filename="{filename}"\r\n'.encode()
+    body += b"Content-Type: image/png\r\n\r\n" + blob + b"\r\n"
+    body += f"--{boundary}\r\n".encode()
+    body += b'Content-Disposition: form-data; name="type"\r\n\r\ninput\r\n'
+    body += f"--{boundary}\r\n".encode()
+    body += b'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n'
+    body += f"--{boundary}--\r\n".encode()
+    base = current_comfy_url()
+    if not base:
+        raise ConnectionError("Remote engine is selected but no Remote "
+                              "ComfyUI URL is saved. Open Admin and save "
+                              "the tunnel address, or switch back to Local.")
+    req = urllib.request.Request(base + "/upload/image", data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return data.get("name") or filename
+
+
+def upload_reference_to_comfy(item):
+    f = IMAGES / Path(item.get("file", "")).name
+    if not f.exists():
+        raise ValueError("Selected reference image file is missing.")
+    return upload_bytes_to_comfy(f.read_bytes(), "identity-reference-" + f.name)
+
+
+def reference_dimensions(item):
+    """(width, height) of a gallery reference, or None if unknown.
+
+    Metadata first (imports and generations record dimensions); otherwise
+    parse the file header (PNG/JPEG/WebP, no image library needed).
+    """
+    try:
+        w, h = int(item.get("width") or 0), int(item.get("height") or 0)
+    except Exception:
+        w = h = 0
+    if w > 0 and h > 0:
+        return w, h
+    f = IMAGES / Path(item.get("file", "")).name
+    try:
+        blob = f.read_bytes()
+    except Exception:
+        return None
+    w, h = image_dimensions(blob, f.suffix.lower())
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def face_crop_box(width, height):
+    """Heuristic face region: top 45% of height, center 70% of width.
+
+    IPAdapter PLUS FACE fed a full-body photo drags the whole composition
+    (pose, outfit, framing) along with the face, which is how hands/hats/
+    hair end up covering the face in scene after scene. Cropping to the
+    head/shoulders region before IPAdapter keeps the identity signal and
+    drops most of the pose gravity. No face detection / new dependencies:
+    portraits and full-body shots both keep the face in this region.
+    Returns (x, y, crop_width, crop_height) in pixels, or None when the
+    dimensions are unknown/too small to crop safely.
+    """
+    try:
+        width, height = int(width), int(height)
+    except Exception:
+        return None
+    if width < 64 or height < 64:
+        return None
+    crop_w = max(64, int(width * 0.70))
+    crop_h = max(64, int(height * 0.45))
+    crop_w = min(crop_w, width)
+    crop_h = min(crop_h, height)
+    x = max(0, (width - crop_w) // 2)
+    return (x, 0, crop_w, crop_h)
+
+
+def reference_crop_box(item, crop_enabled=True):
+    """Crop box for a reference item, or None (toggle off / unknown size)."""
+    if not crop_enabled:
+        return None
+    dims = reference_dimensions(item)
+    return face_crop_box(*dims) if dims else None
+
+
+def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None):
+    workflow = {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
+        "2": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": negative, "clip": ["1", 1]}},
+        "4": {"class_type": "EmptyLatentImage",
+              "inputs": {"width": width or CONFIG["width"], "height": height or CONFIG["height"],
+                         "batch_size": 1}},
+        "5": {"class_type": "KSampler",
+              "inputs": {"seed": seed, "steps": steps or CONFIG["steps"],
+                         "cfg": cfg if cfg is not None else CONFIG["cfg"],
+                         "sampler_name": CONFIG["sampler"],
+                         "scheduler": CONFIG["scheduler"], "denoise": 1.0,
+                         "model": ["12", 0] if blend else (["10", 0] if reference_name else ["1", 0]), "positive": ["2", 0],
+                         "negative": ["3", 0], "latent_image": ["4", 0]}},
+        # Tiled decode keeps VAE memory low on 6 GB cards.
+        "6": {"class_type": "VAEDecodeTiled",
+              "inputs": {"samples": ["5", 0], "vae": ["1", 2],
+                         "tile_size": 512, "overlap": 64,
+                         "temporal_size": 64, "temporal_overlap": 8}},
+        "7": {"class_type": "SaveImage",
+              "inputs": {"filename_prefix": "prototype", "images": ["6", 0]}},
+    }
+    # Each ref: (uploaded_name, weight, crop_box_or_None). Blend entries
+    # may be 2-tuples (older callers/tests) or 3-tuples with a crop box.
+    refs = []
+    if blend:
+        for entry in blend:
+            refs.append((entry[0], entry[1],
+                         entry[2] if len(entry) > 2 else None))
+    elif reference_name:
+        refs = [(reference_name, identity_strength, reference_crop)]
+    if refs:
+        workflow["9"] = {"class_type": "IPAdapterUnifiedLoader",
+                         "inputs": {"model": ["1", 0], "preset": "PLUS FACE (portraits)"}}
+        # Chain one IPAdapter PLUS FACE apply node per reference:
+        # A: nodes 8/10, B: nodes 11/12 taking model output of A.
+        # When a crop box is present, a built-in ImageCrop node (13/14)
+        # sits between LoadImage and IPAdapter so only the face region
+        # feeds identity — no pose/composition drag from the full photo.
+        model_ref = ["9", 0]
+        for i, (ref_name, weight, crop) in enumerate(refs):
+            load_id = "8" if i == 0 else "11"
+            apply_id = "10" if i == 0 else "12"
+            crop_id = "13" if i == 0 else "14"
+            workflow[load_id] = {"class_type": "LoadImage",
+                                 "inputs": {"image": ref_name}}
+            image_ref = [load_id, 0]
+            if crop:
+                cx, cy, cw, ch = (int(v) for v in crop)
+                workflow[crop_id] = {"class_type": "ImageCrop",
+                                     "inputs": {"image": [load_id, 0],
+                                                "x": cx, "y": cy,
+                                                "width": cw, "height": ch}}
+                image_ref = [crop_id, 0]
+            workflow[apply_id] = {"class_type": "IPAdapter",
+                                  "inputs": {"model": model_ref,
+                                             "ipadapter": ["9", 1],
+                                             "image": image_ref,
+                                             "weight": weight,
+                                             "start_at": 0.0, "end_at": 1.0,
+                                             "weight_type": "standard"}}
+            model_ref = [apply_id, 0]
+    return workflow
+
+
+def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None):
+    gen_started = time.time()
+    mode = state["mode"]
+    quality_name, quality_cfg = quality_preset(quality)
+    # Anatomy guardrails on every generation (extra limbs are never the
+    # intent). Hands-covering-face is only in the detailed-photos toggle
+    # negative, since hands near the face can be a deliberate pose.
+    negative = append_negative_terms(negative, ANATOMY_NEGATIVE)
+    blocked = contains_blocked(prompt, BLOCKED_ALWAYS)
+    if blocked:
+        raise ValueError(
+            "Blocked age-ambiguous term(s): " + ", ".join(blocked) +
+            ". Characters must be clearly fictional adults (21+).")
+    if mode == "sfw":
+        blocked = contains_blocked(prompt, BLOCKED_SFW)
+        if blocked:
+            raise ValueError(
+                "SFW mode is on; blocked term(s): " + ", ".join(blocked))
+        prompt = prompt.rstrip(", ") + (
+            ", fully clothed in a modest everyday outfit, "
+            "family-friendly, wholesome portrait")
+        negative = (negative + ", nude, naked, lingerie, bikini, "
+                    "revealing clothing, cleavage").strip(", ")
+
+    reference_name = None
+    blend = None
+    if blend_items:
+        if mode == "sfw" and any(e["item"].get("rating") != "sfw" for e in blend_items):
+            raise ValueError("A blend reference was flagged NSFW, so it cannot be used while SFW mode is on.")
+        if identity_addon_status() != "ready":
+            raise ConnectionError(
+                "The identity add-on is not loaded in ComfyUI yet, so "
+                "blending cannot run. Finish installing "
+                "ComfyUI_IPAdapter_plus plus its two model files, restart "
+                "ComfyUI, refresh this page, and check the status line "
+                "says \"Identity add-on: ready\". Generation without a "
+                "blend still works.")
+        blend = []
+        for entry in blend_items:
+            ref = entry["item"]
+            if mode == "sfw" and ref.get("rating") != "sfw":
+                raise ValueError("A blend reference was flagged NSFW, so it cannot be used while SFW mode is on.")
+            blend.append((upload_reference_to_comfy(ref), entry["weight"],
+                          reference_crop_box(ref, crop_reference)))
+    if reference_item:
+        if identity_addon_status() != "ready":
+            raise ConnectionError(
+                "The identity add-on is not loaded in ComfyUI yet, so "
+                "\"Use this person\" cannot run. Finish installing "
+                "ComfyUI_IPAdapter_plus plus its two model files, restart "
+                "ComfyUI, refresh this page, and check the status line "
+                "says \"Identity add-on: ready\". Generation without an "
+                "identity reference still works.")
+        if mode == "sfw" and reference_item.get("rating") != "sfw":
+            raise ValueError("That identity reference was generated in adult mode, so it cannot be used while SFW mode is on.")
+        reference_name = upload_reference_to_comfy(reference_item)
+    ref_crop = (reference_crop_box(reference_item, crop_reference)
+                if reference_item else None)
+    workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop)
+    client_id = str(uuid.uuid4())
+    progress_state.update({"active": True, "prompt_id": None, "value": 0,
+                           "max": quality_cfg["steps"], "node": None,
+                           "phase": "queued", "started_at": int(time.time())})
+    threading.Thread(target=_progress_ws_thread, args=(client_id,),
+                     daemon=True).start()
+    time.sleep(0.3)  # let the websocket connect before queueing
+    try:
+        raw = comfy_request("/prompt", {"prompt": workflow,
+                                        "client_id": client_id})
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "ignore")
+        except Exception:
+            pass
+        progress_state.update({"active": False, "phase": "error"})
+        if "IPAdapterUnifiedLoader" in detail or "missing_node_type" in detail:
+            raise ConnectionError(
+                "ComfyUI rejected the identity-reference workflow because the "
+                "IPAdapter add-on is not installed yet. Install "
+                "ComfyUI_IPAdapter_plus plus its two model files, restart "
+                "ComfyUI, then retry. Generation without an identity "
+                "reference still works.")
+        raise ConnectionError(
+            "ComfyUI rejected the generation request (HTTP " + str(e.code) +
+            "). Detail: " + (detail[:500] or str(e)))
+    except urllib.error.URLError as e:
+        raise ConnectionError(
+            "Cannot reach ComfyUI at " + comfy_url_label() +
+            ". Check Admin: Local needs the engine launched; Remote needs the box, ComfyUI there, and the tunnel up. Detail: " + str(e))
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    progress_state["prompt_id"] = prompt_id
+
+    # Poll history. Low-VRAM SDXL can take minutes; allow up to 15 min.
+    deadline = time.time() + 900
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request(
+                "/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        outputs = entry.get("outputs", {})
+        for node in outputs.values():
+            for img in node.get("images", []):
+                qs = urllib.parse.urlencode({
+                    "filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""),
+                    "type": img.get("type", "output"),
+                })
+                blob = comfy_request("/view?" + qs, timeout=60)
+                IMAGES.mkdir(parents=True, exist_ok=True)
+                name = f"{int(time.time())}_{seed}.png"
+                (IMAGES / name).write_bytes(blob)
+                item = {
+                    "id": str(uuid.uuid4()),
+                    "file": name,
+                    "rating": mode,
+                    "seed": seed,
+                    "prompt": prompt,
+                    "negative": negative,
+                    "character": character,
+                    "setting": (character or {}).get("setting") if isinstance(character, dict) else None,
+                    "reference_id": reference_item.get("id") if reference_item else None,
+                    "blend_references": ([{"id": e["item"].get("id"), "weight": e["weight"]} for e in blend_items] if blend_items else None),
+                    "identity_strength": identity_strength if reference_item else None,
+                    "reference_crop": bool(ref_crop) or bool(
+                        blend and any(e[2] for e in blend)),
+                    "hands_away_from_face": bool(hands_away),
+                    "pose": pose,
+                    "checkpoint": CONFIG["checkpoint"], "width": width or CONFIG["width"], "height": height or CONFIG["height"], "size_label": size_label,
+                    "quality": quality_name, "steps": quality_cfg["steps"],
+                    "cfg": quality_cfg["cfg"],
+                    "owner": dict(DEFAULT_OWNER),
+                    "character_id": (character or {}).get("id") if isinstance(character, dict) else None,
+                    "character_name": (character or {}).get("name") if isinstance(character, dict) else None,
+                    "created_at": int(time.time()), "duration_seconds": round(time.time() - gen_started, 1),
+                }
+                items = load_gallery()
+                items.insert(0, item)
+                save_gallery(items)
+                progress_state.update({"active": False, "phase": "done",
+                                       "value": progress_state.get("max", 0)})
+                return item
+        status = entry.get("status", {})
+        if status.get("status_str") == "error":
+            progress_state.update({"active": False, "phase": "error"})
+            raise RuntimeError(
+                "ComfyUI reported an error. Common causes on 6 GB: "
+                "checkpoint filename in config.json does not match a file in "
+                "ComfyUI/models/checkpoints, out of VRAM, or the IPAdapter "
+                "identity nodes/models are not installed yet.")
+    progress_state.update({"active": False, "phase": "error"})
+    raise TimeoutError("Generation timed out after 15 minutes. "
+                       "Check the ComfyUI console for progress/errors.")
+
+
+UPSCALE_MODEL = "4x-UltraSharp.pth"
+
+def _all_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _all_strings(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            yield from _all_strings(v)
+
+def upscale_model_status():
+    # ComfyUI versions report combo options in different shapes:
+    #   old: model_name = [["4x-UltraSharp.pth", ...], {...}]
+    #   new: model_name = ["COMBO", {"options": ["4x-UltraSharp.pth", ...]}]
+    # Search the whole spec for the filename instead of assuming one shape.
+    try:
+        info = json.loads(comfy_request("/object_info/UpscaleModelLoader", timeout=5).decode("utf-8"))
+        spec = info["UpscaleModelLoader"]["input"]["required"]["model_name"]
+        names = [x for x in _all_strings(spec)
+                 if x.lower().endswith((".pth", ".pt", ".safetensors", ".onnx"))]
+        if UPSCALE_MODEL in names:
+            return "ready"
+        return "missing" if not names else "missing"
+    except Exception:
+        return "missing"
+
+@usage_job_decorator("image")
+def upscale_image(item, factor):
+    if factor not in (2, 4):
+        raise ValueError("Upscale factor must be 2 or 4.")
+    if state["mode"] == "sfw" and item.get("rating") != "sfw":
+        raise ValueError("That image is flagged NSFW, so it cannot be upscaled while SFW mode is on.")
+    if upscale_model_status() != "ready":
+        raise ConnectionError(
+            "The upscaler model is not in ComfyUI yet. Download 4x-UltraSharp.pth "
+            "(about 67 MB) into ComfyUI/models/upscale_models, restart ComfyUI "
+            "with the Restart engine button, then try again.")
+    started = time.time()
+    src_name = upload_reference_to_comfy(item)
+    w = item.get("width"); h = item.get("height")
+    if not w or not h:
+        dims = png_dimensions(IMAGES / Path(item.get("file", "")).name)
+        if dims: w, h = dims
+    workflow = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+        "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": UPSCALE_MODEL}},
+        "3": {"class_type": "ImageUpscaleWithModel",
+              "inputs": {"upscale_model": ["2", 0], "image": ["1", 0]}},
+    }
+    # The model natively upscales 4x; for 2x, downscale the 4x result by half
+    # with a high-quality filter, which keeps the added detail.
+    if factor == 2 and w and h:
+        workflow["4"] = {"class_type": "ImageScale",
+                         "inputs": {"image": ["3", 0], "upscale_method": "lanczos",
+                                    "width": int(w) * 2, "height": int(h) * 2,
+                                    "crop": "disabled"}}
+        save_src = ["4", 0]
+    else:
+        save_src = ["3", 0]
+    workflow["5"] = {"class_type": "SaveImage",
+                     "inputs": {"filename_prefix": "prototype-upscale", "images": save_src}}
+    try:
+        raw = comfy_request("/prompt", {"prompt": workflow, "client_id": str(uuid.uuid4())})
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try: detail = e.read().decode("utf-8", "ignore")
+        except Exception: pass
+        raise ConnectionError("ComfyUI rejected the upscale request (HTTP " + str(e.code) +
+                              "). Detail: " + (detail[:500] or str(e)))
+    except urllib.error.URLError as e:
+        raise ConnectionError("Cannot reach ComfyUI at " + comfy_url_label() +
+                              ". Check Admin: Local needs the engine launched; Remote needs the box, ComfyUI there, and the tunnel up. Detail: " + str(e))
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    deadline = time.time() + 900
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        for node in entry.get("outputs", {}).values():
+            for img in node.get("images", []):
+                qs = urllib.parse.urlencode({"filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+                blob = comfy_request("/view?" + qs, timeout=120)
+                IMAGES.mkdir(parents=True, exist_ok=True)
+                name = f"{int(time.time())}_{item.get('seed', 0)}_up{factor}x.png"
+                (IMAGES / name).write_bytes(blob)
+                dims = png_dimensions(IMAGES / name)
+                new_item = dict(item)
+                new_item.update({
+                    "id": str(uuid.uuid4()), "file": name,
+                    "width": dims[0] if dims else (int(w) * factor if w else None),
+                    "height": dims[1] if dims else (int(h) * factor if h else None),
+                    "upscaled_from": item.get("id"), "upscale_factor": factor,
+                    "auto_refine": False, "modified_kind": "manual",
+                    "upscale_model": UPSCALE_MODEL,
+                    "created_at": int(time.time()),
+                    "duration_seconds": round(time.time() - started, 1),
+                })
+                ensure_owner(new_item)
+                items = load_gallery(); items.insert(0, new_item); save_gallery(items)
+                return new_item
+        if entry.get("status", {}).get("status_str") == "error":
+            raise RuntimeError("ComfyUI reported an upscale error. Common causes: "
+                               "out of VRAM on a very large image, or the upscaler "
+                               "model file is corrupt. Check the ComfyUI console.")
+    raise TimeoutError("Upscale timed out after 15 minutes. Check the ComfyUI console.")
+
+
+def restart_dashboard():
+    """Relaunch this dashboard: a detached helper waits for our port to free,
+    closes the old batch window, and starts start_prototype.bat fresh.
+    Then this process exits. Used after installing an update so the new
+    server version actually runs without manual window/folder hunting."""
+    port = int(CONFIG.get("port", 8765))
+    helper = (
+        "import socket, subprocess, sys, time, os\n"
+        "port, parent_pid, root = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]\n"
+        "deadline = time.time() + 60\n"
+        "while time.time() < deadline:\n"
+        "    s = socket.socket()\n"
+        "    try:\n"
+        "        s.connect(('127.0.0.1', port)); s.close(); time.sleep(0.5)\n"
+        "    except OSError:\n"
+        "        break\n"
+        "if os.name == 'nt' and parent_pid > 0:\n"
+        "    subprocess.run(['taskkill', '/PID', str(parent_pid), '/F'],\n"
+        "                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "    time.sleep(0.5)\n"
+        "bat = os.path.join(root, 'start_prototype.bat')\n"
+        "if os.name == 'nt':\n"
+        "    subprocess.Popen(['cmd', '/c', 'start', '', bat], cwd=root)\n"
+        "else:\n"
+        "    subprocess.Popen([sys.executable, os.path.join(root, 'app.py')], cwd=root)\n"
+    )
+    kwargs = {"cwd": str(ROOT), "stdout": subprocess.DEVNULL,
+              "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = (subprocess.DETACHED_PROCESS |
+                                   subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen([sys.executable, "-c", helper, str(port),
+                      str(os.getppid()), str(ROOT)], **kwargs)
+    def _exit_soon():
+        time.sleep(0.8)  # let the HTTP response reach the browser first
+        os._exit(0)
+    threading.Thread(target=_exit_soon, daemon=True).start()
+
+
+@usage_job_decorator("image")
+def refine_image(item, denoise=0.35, auto=False, quality=None):
+    """Second-pass img2img polish: re-render the image at low denoise with
+    its original prompt so the model can repair artifacts, hands, skin and
+    texture while keeping composition and identity. No new models needed."""
+    if state["mode"] == "sfw" and item.get("rating") != "sfw":
+        raise ValueError("That image is flagged NSFW, so it cannot be refined while SFW mode is on.")
+    denoise = max(0.1, min(0.7, float(denoise)))
+    started = time.time()
+    src_name = upload_reference_to_comfy(item)
+    prompt = item.get("prompt") or "photorealistic portrait, detailed natural skin, realistic photography"
+    negative = append_negative_terms(
+        item.get("negative") or "blurry, deformed hands, extra fingers, plastic skin, CGI",
+        ANATOMY_NEGATIVE)
+    _qname, quality_cfg = quality_preset(quality or item.get("quality"))
+    seed = random.randint(0, 2**31 - 1)
+    workflow = {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
+        "2": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": negative, "clip": ["1", 1]}},
+        "4": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+        "5": {"class_type": "VAEEncode",
+              "inputs": {"pixels": ["4", 0], "vae": ["1", 2]}},
+        "6": {"class_type": "KSampler",
+              "inputs": {"seed": seed, "steps": quality_cfg["steps"],
+                         "cfg": quality_cfg["cfg"],
+                         "sampler_name": CONFIG["sampler"],
+                         "scheduler": CONFIG["scheduler"],
+                         "denoise": denoise, "model": ["1", 0],
+                         "positive": ["2", 0], "negative": ["3", 0],
+                         "latent_image": ["5", 0]}},
+        "7": {"class_type": "VAEDecodeTiled",
+              "inputs": {"samples": ["6", 0], "vae": ["1", 2],
+                         "tile_size": 512, "overlap": 64,
+                         "temporal_size": 64, "temporal_overlap": 8}},
+        "8": {"class_type": "SaveImage",
+              "inputs": {"filename_prefix": "prototype-refine", "images": ["7", 0]}},
+    }
+    client_id = str(uuid.uuid4())
+    progress_state.update({"active": True, "prompt_id": None, "value": 0,
+                           "max": quality_cfg["steps"], "node": None,
+                           "phase": "refining", "started_at": int(time.time())})
+    threading.Thread(target=_progress_ws_thread, args=(client_id,), daemon=True).start()
+    time.sleep(0.3)
+    try:
+        raw = comfy_request("/prompt", {"prompt": workflow, "client_id": client_id})
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try: detail = e.read().decode("utf-8", "ignore")
+        except Exception: pass
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("ComfyUI rejected the refine request (HTTP " + str(e.code) +
+                              "). Detail: " + (detail[:500] or str(e)))
+    except urllib.error.URLError as e:
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("Cannot reach ComfyUI at " + comfy_url_label() +
+                              ". Check Admin: Local needs the engine launched; Remote needs the box, ComfyUI there, and the tunnel up. Detail: " + str(e))
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    progress_state["prompt_id"] = prompt_id
+    deadline = time.time() + 900
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        for node in entry.get("outputs", {}).values():
+            for img in node.get("images", []):
+                qs = urllib.parse.urlencode({"filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+                blob = comfy_request("/view?" + qs, timeout=120)
+                IMAGES.mkdir(parents=True, exist_ok=True)
+                name = f"{int(time.time())}_{seed}_refine.png"
+                (IMAGES / name).write_bytes(blob)
+                dims = png_dimensions(IMAGES / name)
+                new_item = dict(item)
+                new_item.update({
+                    "id": str(uuid.uuid4()), "file": name, "seed": seed,
+                    "width": dims[0] if dims else item.get("width"),
+                    "height": dims[1] if dims else item.get("height"),
+                    "refined_from": item.get("id"), "refine_denoise": denoise,
+                    "auto_refine": bool(auto),
+                    "modified_kind": "auto" if auto else "manual",
+                    "created_at": int(time.time()),
+                    "duration_seconds": round(time.time() - started, 1),
+                })
+                ensure_owner(new_item)
+                items = load_gallery(); items.insert(0, new_item); save_gallery(items)
+                progress_state.update({"active": False, "phase": "done",
+                                       "value": progress_state.get("max", 0)})
+                return new_item
+        if entry.get("status", {}).get("status_str") == "error":
+            progress_state.update({"active": False, "phase": "error"})
+            raise RuntimeError("ComfyUI reported a refine error. On a very large "
+                               "(upscaled) image this is usually out of VRAM: refine "
+                               "the original-size image first, then upscale the refined copy.")
+    progress_state.update({"active": False, "phase": "error"})
+    raise TimeoutError("Refine timed out after 15 minutes. Check the ComfyUI console.")
+
+
+def _detailer_node(image_ref, detector_ref, pos_ref, neg_ref, seed, denoise, wildcard):
+    return {"class_type": "FaceDetailer", "inputs": {
+        "image": image_ref, "model": ["1", 0], "clip": ["1", 1], "vae": ["1", 2],
+        "guide_size": 768, "guide_size_for": True, "max_size": 1024,
+        "seed": seed, "steps": 20, "cfg": CONFIG["cfg"],
+        "sampler_name": CONFIG["sampler"], "scheduler": CONFIG["scheduler"],
+        "positive": pos_ref, "negative": neg_ref, "denoise": denoise,
+        "feather": 5, "noise_mask": True, "force_inpaint": True,
+        "bbox_threshold": 0.5, "bbox_dilation": 10, "bbox_crop_factor": 3.0,
+        "sam_detection_hint": "center-1", "sam_dilation": 0,
+        "sam_threshold": 0.93, "sam_bbox_expansion": 0,
+        "sam_mask_hint_threshold": 0.7, "sam_mask_hint_use_negative": "False",
+        "drop_size": 10, "bbox_detector": detector_ref,
+        "wildcard": wildcard, "cycle": 1}}
+
+
+@usage_job_decorator("image")
+def detail_image(item, auto=False):
+    """Targeted face (eyes/teeth) + hand repair via Impact Pack
+    FaceDetailer chained twice: face detector, then hand detector."""
+    if state["mode"] == "sfw" and item.get("rating") != "sfw":
+        raise ValueError("That image is flagged NSFW, so it cannot be detailed while SFW mode is on.")
+    if detailer_status() != "ready":
+        raise ValueError("The face/hand detailer add-on is not loaded yet. It needs "
+                         "ComfyUI-Impact-Pack + ComfyUI-Impact-Subpack in custom_nodes, "
+                         "face_yolov8m.pt and hand_yolov8s.pt in models\\ultralytics\\bbox, "
+                         "then a ComfyUI engine restart.")
+    started = time.time()
+    src_name = upload_reference_to_comfy(item)
+    base_prompt = item.get("prompt") or "photorealistic portrait, realistic photography"
+    negative = (item.get("negative") or "blurry, deformed") + \
+        ", crossed eyes, fused teeth, deformed hands, extra fingers, blurry eyes"
+    seed = random.randint(0, 2**31 - 1)
+    workflow = {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
+        "2": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": base_prompt + ", detailed realistic face, sharp detailed eyes, natural teeth",
+            "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": base_prompt + ", anatomically correct hands, five natural fingers, detailed skin",
+            "clip": ["1", 1]}},
+        "4": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": negative, "clip": ["1", 1]}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+        "6": {"class_type": "UltralyticsDetectorProvider",
+              "inputs": {"model_name": "bbox/face_yolov8m.pt"}},
+        "7": {"class_type": "UltralyticsDetectorProvider",
+              "inputs": {"model_name": "bbox/hand_yolov8s.pt"}},
+        "8": _detailer_node(["5", 0], ["6", 0], ["2", 0], ["4", 0], seed, 0.4,
+                            "detailed realistic eyes, natural catchlights, natural teeth with individual tooth separation, detailed skin texture"),
+        "9": _detailer_node(["8", 0], ["7", 0], ["3", 0], ["4", 0], seed + 1, 0.45,
+                            "anatomically correct hands, five natural fingers, detailed skin, natural fingernails"),
+        "10": {"class_type": "SaveImage",
+               "inputs": {"filename_prefix": "prototype-detail", "images": ["9", 0]}},
+    }
+    client_id = str(uuid.uuid4())
+    progress_state.update({"active": True, "prompt_id": None, "value": 0,
+                           "max": 20, "node": None, "phase": "queued",
+                           "started_at": int(time.time())})
+    threading.Thread(target=_progress_ws_thread, args=(client_id,), daemon=True).start()
+    time.sleep(0.3)
+    try:
+        raw = comfy_request("/prompt", {"prompt": workflow, "client_id": client_id})
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try: detail = e.read().decode("utf-8", "ignore")
+        except Exception: pass
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("ComfyUI rejected the detail request (HTTP " + str(e.code) +
+                              "). Detail: " + (detail[:600] or str(e)))
+    except urllib.error.URLError as e:
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("Cannot reach ComfyUI at " + comfy_url_label() +
+                              ". Check Admin: Local needs the engine launched; Remote needs the box, ComfyUI there, and the tunnel up. Detail: " + str(e))
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    progress_state["prompt_id"] = prompt_id
+    deadline = time.time() + 900
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        for node in entry.get("outputs", {}).values():
+            for img in node.get("images", []):
+                qs = urllib.parse.urlencode({"filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+                blob = comfy_request("/view?" + qs, timeout=120)
+                IMAGES.mkdir(parents=True, exist_ok=True)
+                name = f"{int(time.time())}_{seed}_detail.png"
+                (IMAGES / name).write_bytes(blob)
+                dims = png_dimensions(IMAGES / name)
+                new_item = dict(item)
+                new_item.update({
+                    "id": str(uuid.uuid4()), "file": name, "seed": seed,
+                    "width": dims[0] if dims else item.get("width"),
+                    "height": dims[1] if dims else item.get("height"),
+                    "detailed_from": item.get("id"),
+                    "auto_detail": bool(auto),
+                    "auto_refine": bool(auto),
+                    "modified_kind": "auto" if auto else "manual",
+                    "created_at": int(time.time()),
+                    "duration_seconds": round(time.time() - started, 1),
+                })
+                ensure_owner(new_item)
+                items = load_gallery(); items.insert(0, new_item); save_gallery(items)
+                progress_state.update({"active": False, "phase": "done",
+                                       "value": progress_state.get("max", 0)})
+                return new_item
+        if entry.get("status", {}).get("status_str") == "error":
+            progress_state.update({"active": False, "phase": "error"})
+            raise RuntimeError("ComfyUI reported a detailer error. Check the ComfyUI "
+                               "console for the failing node; a missing detector model "
+                               "or add-on dependency is the usual cause.")
+    progress_state.update({"active": False, "phase": "error"})
+    raise TimeoutError("Detail pass timed out after 15 minutes. Check the ComfyUI console.")
+
+
+
+def build_inpaint_workflow(src_name, mask_name, prompt, negative, seed, denoise):
+    """Masked region edit (inpaint): only the painted area is re-rendered.
+
+    LoadImageMask reads the red channel of the mask PNG (white = repaint).
+    VAEEncodeForInpaint grows the mask a few pixels so edges blend instead
+    of leaving a hard seam. Everything outside the mask stays untouched.
+    """
+    return {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
+        "2": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": prompt, "clip": ["1", 1]}},
+        "3": {"class_type": "CLIPTextEncode",
+              "inputs": {"text": negative, "clip": ["1", 1]}},
+        "4": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+        "5": {"class_type": "LoadImageMask",
+              "inputs": {"image": mask_name, "channel": "red"}},
+        "6": {"class_type": "VAEEncodeForInpaint",
+              "inputs": {"pixels": ["4", 0], "vae": ["1", 2],
+                         "mask": ["5", 0], "grow_mask_by": 6}},
+        "7": {"class_type": "KSampler",
+              "inputs": {"seed": seed, "steps": CONFIG["steps"],
+                         "cfg": CONFIG["cfg"],
+                         "sampler_name": CONFIG["sampler"],
+                         "scheduler": CONFIG["scheduler"],
+                         "denoise": denoise, "model": ["1", 0],
+                         "positive": ["2", 0], "negative": ["3", 0],
+                         "latent_image": ["6", 0]}},
+        "8": {"class_type": "VAEDecodeTiled",
+              "inputs": {"samples": ["7", 0], "vae": ["1", 2],
+                         "tile_size": 512, "overlap": 64,
+                         "temporal_size": 64, "temporal_overlap": 8}},
+        "9": {"class_type": "SaveImage",
+              "inputs": {"filename_prefix": "prototype-inpaint",
+                         "images": ["8", 0]}},
+    }
+
+
+def decode_mask_png(mask_base64, item):
+    """Validate the painted mask: base64 PNG, sane size, matching dims."""
+    if not mask_base64 or not isinstance(mask_base64, str):
+        raise ValueError("Paint over the area to change first — no mask was sent.")
+    if "," in mask_base64[:64]:  # tolerate a data: URL prefix
+        mask_base64 = mask_base64.split(",", 1)[1]
+    try:
+        blob = base64.b64decode(mask_base64, validate=True)
+    except Exception:
+        raise ValueError("The painted mask could not be read. Clear it and paint again.")
+    if len(blob) > 25 * 1024 * 1024:
+        raise ValueError("The painted mask is too large (over 25 MB).")
+    if not blob.startswith(b"\x89PNG\r\n\x1a\n") or len(blob) < 24:
+        raise ValueError("The painted mask is not a PNG image.")
+    mw, mh = struct.unpack(">II", blob[16:24])
+    iw, ih = item.get("width"), item.get("height")
+    if iw and ih and (mw != iw or mh != ih):
+        raise ValueError(f"Mask size {mw}x{mh} does not match the image "
+                         f"{iw}x{ih}. Reopen the editor and paint again.")
+    return blob
+
+
+@usage_job_decorator("image")
+def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
+    """Direct region edit: repaint only the masked area from a text prompt,
+    e.g. paint over the head + a hand, prompt "red baseball cap, holding a
+    baseball". Original untouched; result is a new gallery item."""
+    if state["mode"] == "sfw" and item.get("rating") != "sfw":
+        raise PermissionError("That image is flagged NSFW, so it cannot be "
+                              "edited while SFW mode is on.")
+    edit_prompt = (edit_prompt or "").strip()[:1000]
+    if not edit_prompt:
+        raise ValueError("Describe what to add or change in the painted area first.")
+    blocked = contains_blocked(edit_prompt, BLOCKED_ALWAYS)
+    if blocked:
+        raise ValueError("Blocked age-ambiguous term(s): " + ", ".join(blocked) +
+                         ". Characters must be clearly fictional adults (21+).")
+    if state["mode"] == "sfw":
+        blocked = contains_blocked(edit_prompt, BLOCKED_SFW)
+        if blocked:
+            raise ValueError("Blocked in SFW mode: " + ", ".join(blocked) + ".")
+    if not comfy_reachable():
+        raise ConnectionError("Engine is off. Launch the engine in the Admin "
+                              "tab, wait for ComfyUI to load, then try the edit again.")
+    denoise = max(0.1, min(1.0, float(denoise)))
+    started = time.time()
+    src_name = upload_reference_to_comfy(item)
+    mask_name = upload_bytes_to_comfy(
+        mask_blob, "inpaint-mask-" + uuid.uuid4().hex[:12] + ".png")
+    prompt = (edit_prompt + ", photorealistic, detailed natural skin, "
+              "realistic photography, seamless blend with the surrounding photo")
+    negative = ("blurry, deformed hands, extra fingers, fused fingers, "
+                "plastic skin, CGI, watermark, text, distorted, seam, edge artifacts")
+    seed = random.randint(0, 2**31 - 1)
+    workflow = build_inpaint_workflow(src_name, mask_name, prompt, negative,
+                                      seed, denoise)
+    client_id = str(uuid.uuid4())
+    progress_state.update({"active": True, "prompt_id": None, "value": 0,
+                           "max": CONFIG.get("steps", 28), "node": None,
+                           "phase": "queued", "started_at": int(time.time())})
+    threading.Thread(target=_progress_ws_thread, args=(client_id,), daemon=True).start()
+    time.sleep(0.3)
+    try:
+        raw = comfy_request("/prompt", {"prompt": workflow, "client_id": client_id})
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try: detail = e.read().decode("utf-8", "ignore")
+        except Exception: pass
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("ComfyUI rejected the edit request (HTTP " + str(e.code) +
+                              "). Detail: " + (detail[:500] or str(e)))
+    except urllib.error.URLError as e:
+        progress_state.update({"active": False, "phase": "error"})
+        raise ConnectionError("Cannot reach ComfyUI at " + comfy_url_label() +
+                              ". Check Admin: Local needs the engine launched; Remote needs the box, ComfyUI there, and the tunnel up. Detail: " + str(e))
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    progress_state["prompt_id"] = prompt_id
+    deadline = time.time() + 900
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        for node in entry.get("outputs", {}).values():
+            for img in node.get("images", []):
+                qs = urllib.parse.urlencode({"filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+                blob = comfy_request("/view?" + qs, timeout=120)
+                IMAGES.mkdir(parents=True, exist_ok=True)
+                name = f"{int(time.time())}_{seed}_inpaint.png"
+                (IMAGES / name).write_bytes(blob)
+                dims = png_dimensions(IMAGES / name)
+                new_item = dict(item)
+                new_item.update({
+                    "id": str(uuid.uuid4()), "file": name, "seed": seed,
+                    "width": dims[0] if dims else item.get("width"),
+                    "height": dims[1] if dims else item.get("height"),
+                    "prompt": prompt, "negative": negative,
+                    "inpainted_from": item.get("id"),
+                    "edit_prompt": edit_prompt,
+                    "inpaint_denoise": denoise,
+                    "auto_refine": False, "modified_kind": "manual",
+                    "created_at": int(time.time()),
+                    "duration_seconds": round(time.time() - started, 1),
+                })
+                # Rating + character assignment are inherited via dict(item).
+                ensure_owner(new_item)
+                items = load_gallery(); items.insert(0, new_item); save_gallery(items)
+                progress_state.update({"active": False, "phase": "done",
+                                       "value": progress_state.get("max", 0)})
+                return new_item
+        if entry.get("status", {}).get("status_str") == "error":
+            progress_state.update({"active": False, "phase": "error"})
+            raise RuntimeError("ComfyUI reported an edit error. On a very large "
+                               "(upscaled) image this is usually out of VRAM: edit "
+                               "the original-size image first, then upscale the result.")
+    progress_state.update({"active": False, "phase": "error"})
+    raise TimeoutError("Edit timed out after 15 minutes. Check the ComfyUI console.")
+
+
+# --- Keeper folder (v0.18.4): copy selected images to a local folder ---
+def keeper_folder_path():
+    raw = str(CONFIG.get("keeper_folder") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    return path
+
+
+def set_keeper_folder(raw):
+    value = str(raw or "").strip()
+    if len(value) > 500:
+        raise ValueError("Keeper folder path is too long.")
+    if not value:
+        CONFIG["keeper_folder"] = ""
+        save_config()
+        return {"keeper_folder": "",
+                "message": "Keeper folder cleared. Set one before copying keepers."}
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        raise ValueError("Could not create/open that keeper folder: " + str(e) +
+                         ". Check the path and that the drive is available.")
+    if not path.is_dir() or not os.access(path, os.W_OK):
+        raise ValueError("That keeper folder is not writable. Pick a folder "
+                         "you can save files into, e.g. Documents\\CharacterKeepers.")
+    CONFIG["keeper_folder"] = value
+    save_config()
+    return {"keeper_folder": value, "folder": str(path),
+            "message": "Keeper folder saved: " + str(path)}
+
+
+def copy_to_keepers(ids):
+    if not isinstance(ids, list) or not ids:
+        raise ValueError("Select at least one image first.")
+    if len(ids) > 500:
+        raise ValueError("Too many images in one keeper copy (max 500).")
+    folder = keeper_folder_path()
+    if folder is None:
+        raise ValueError("No keeper folder set yet. Set one in Admin "
+                         "(Keeper folder), Save, then copy again.")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        raise ValueError("Could not create/open the keeper folder " +
+                         str(folder) + ": " + str(e))
+    wanted = [str(i) for i in ids]
+    items = {i.get("id"): i for i in load_gallery()}
+    missing = [i for i in wanted if i not in items]
+    if missing:
+        raise ValueError(f"{len(missing)} selected image(s) were not found in the gallery.")
+    if state["mode"] == "sfw" and any(items[i].get("rating") != "sfw" for i in wanted):
+        raise PermissionError("One or more selected images are flagged NSFW, "
+                              "so they cannot be copied while SFW mode is on.")
+    copied = []
+    for image_id in wanted:
+        item = items[image_id]
+        src = IMAGES / Path(str(item.get("file") or "")).name
+        if not src.exists():
+            raise ValueError("Image file is missing on disk: " + src.name)
+        char = item.get("character") if isinstance(item.get("character"), dict) else {}
+        raw_name = item.get("character_name") or char.get("name") or "character"
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(raw_name)).strip("_") or "character"
+        ext = src.suffix.lower() or ".png"
+        dest = folder / f"{safe}_{image_id[:8]}{ext}"
+        n = 2
+        while dest.exists():
+            dest = folder / f"{safe}_{image_id[:8]}_{n}{ext}"
+            n += 1
+        try:
+            shutil.copy2(src, dest)  # copy, never move: gallery untouched
+        except Exception as e:
+            raise ValueError("Could not copy " + src.name + " to the keeper "
+                             "folder: " + str(e))
+        copied.append(dest.name)
+    return {"copied": len(copied), "folder": str(folder), "files": copied}
+
+
+def delete_images(ids):
+    """Delete selected gallery images (metadata + files).
+
+    Character portrait/reference images are skipped (reported, not deleted)
+    so a character never loses her face to a bulk cleanup. In SFW mode any
+    NSFW-flagged selection rejects the whole request. Files still referenced
+    by a remaining gallery item are kept on disk.
+    """
+    if not isinstance(ids, list) or not ids:
+        raise ValueError("Select at least one image first.")
+    if len(ids) > 500:
+        raise ValueError("Too many images in one delete (max 500).")
+    wanted = []
+    for i in ids:
+        i = str(i)
+        if i not in wanted:
+            wanted.append(i)
+    items = load_gallery()
+    by_id = {i.get("id"): i for i in items}
+    if state["mode"] == "sfw":
+        bad = [i for i in wanted
+               if i in by_id and by_id[i].get("rating") != "sfw"]
+        if bad:
+            raise PermissionError(
+                "SFW mode is on, so NSFW-flagged images cannot be deleted. "
+                "Switch to adult mode (PIN) or unselect them.")
+    protected = set()
+    for c in load_characters():
+        for field in ("default_portrait_id", "reference_id"):
+            if c.get(field):
+                protected.add(c[field])
+    deleted, skipped = [], []
+    for image_id in wanted:
+        if image_id not in by_id:
+            skipped.append({"id": image_id, "reason": "not found"})
+        elif image_id in protected:
+            skipped.append({"id": image_id,
+                            "reason": "character portrait/reference"})
+        else:
+            deleted.append(image_id)
+    deleted_set = set(deleted)
+    kept = [i for i in items if i.get("id") not in deleted_set]
+    save_gallery(kept)
+    still_used = {i.get("file") for i in kept}
+    for image_id in deleted:
+        fname = Path(by_id[image_id].get("file", "")).name
+        if fname and fname not in still_used:
+            try:
+                (IMAGES / fname).unlink()
+            except FileNotFoundError:
+                pass
+    return {"deleted": len(deleted), "deleted_ids": deleted,
+            "skipped": len(skipped), "skipped_items": skipped}
+
+
+# --- One generation (shared by /api/generate and the continuous loop) ---
+@usage_job_decorator("image")
+def generate_one(body, progress_callback=None):
+    """Validate + run a single generation incl. auto-refine. Returns
+    (item, warning). Raises ValueError/ConnectionError with plain messages."""
+    prompt = str(body.get("prompt", "")).strip()
+    if not prompt:
+        raise ValueError("prompt is required")
+    negative = str(body.get("negative", "")).strip()
+    seed = body.get("seed")
+    seed = int(seed) if seed not in (None, "") else random.randint(0, 2**31 - 1)
+    character = body.get("character") or {}
+    reference_item = None
+    if body.get("reference_id"):
+        reference_item = next((i for i in load_gallery() if i.get("id") == body["reference_id"]), None)
+        if not reference_item:
+            raise ValueError("Selected identity reference was not found in the gallery.")
+    try:
+        strength = float(body.get("identity_strength", 0.8))
+    except Exception:
+        strength = 0.8
+    strength = max(0.0, min(1.5, strength))
+    fmt = str(body.get("format", "portrait"))
+    tier = str(body.get("resolution", "native"))
+    if tier not in SIZE_PRESETS or fmt not in SIZE_PRESETS[tier]:
+        raise ValueError("Unknown format/resolution preset.")
+    width, height = SIZE_PRESETS[tier][fmt]
+    blend_items = None
+    blend_body = body.get("blend")
+    if blend_body:
+        gallery = load_gallery()
+        blend_items = []
+        for slot in ("a", "b"):
+            ref = next((i for i in gallery
+                        if i.get("id") == blend_body.get(slot + "_id")), None)
+            if not ref:
+                raise ValueError(f"Blend reference {slot.upper()} was not found in the gallery.")
+            try:
+                w = float(blend_body.get(slot + "_weight", 0.6))
+            except Exception:
+                w = 0.6
+            blend_items.append({"item": ref, "weight": max(0.0, min(1.2, w))})
+        if blend_items[0]["item"]["id"] == blend_items[1]["item"]["id"]:
+            raise ValueError("Pick two different images to blend.")
+        reference_item = None
+    quality_name, quality_cfg = quality_preset(body.get("quality"))
+    # v0.18.7 toggles, applied server-side so single, batch, blend, and
+    # Continuous generations all honor them identically.
+    hands_away = bool(body.get("hands_away_from_face"))
+    if hands_away:
+        prompt = append_prompt_terms(prompt, HANDS_AWAY_POSITIVE)
+        negative = append_negative_terms(negative, HANDS_AWAY_NEGATIVE)
+    pose = None
+    if body.get("vary_pose"):
+        try:
+            pose_index = int(body.get("pose_index", 0))
+        except Exception:
+            pose_index = 0
+        pose = POSE_VARIETY[pose_index % len(POSE_VARIETY)]
+        prompt = append_prompt_terms(prompt, pose)
+    # Face-crop identity reference defaults ON (also for older clients
+    # that don't send the flag); only an explicit false disables it.
+    crop_reference = body.get("crop_identity_reference", True) is not False
+    if progress_callback:
+        progress_callback("generating")
+    item = generate(prompt, negative, seed, character, reference_item, strength,
+                    width, height, f"{fmt}/{tier} {width}x{height}",
+                    blend_items=blend_items, quality=quality_name,
+                    crop_reference=crop_reference,
+                    hands_away=hands_away, pose=pose)
+    try:
+        passes = int(body.get("auto_refine_passes", 0))
+    except Exception:
+        passes = 0
+    passes = max(0, min(2, passes))
+    warning = None
+    for pass_no in range(passes):
+        try:
+            if progress_callback:
+                progress_callback(f"auto-refining (pass {pass_no + 1} of {passes})")
+            previous = item
+            item = refine_image(item, 0.25, auto=True, quality=quality_name)
+            items = load_gallery()
+            for it in items:
+                if it.get("id") == previous.get("id"):
+                    it["collection"] = "original"
+            save_gallery(items)
+        except Exception as e:
+            warning = ("Image generated, but an auto-refine pass failed: " + str(e))
+            break
+    if quality_cfg.get("auto_detail"):
+        if detailer_status() == "ready":
+            try:
+                if progress_callback:
+                    progress_callback("detailing face + hands (Max quality)")
+                previous = item
+                item = detail_image(item, auto=True)
+                items = load_gallery()
+                for it in items:
+                    if it.get("id") == previous.get("id"):
+                        it["collection"] = "original"
+                save_gallery(items)
+            except Exception as e:
+                warning = ((warning + " ") if warning else "") + \
+                    "Max quality detail pass failed: " + str(e)
+        else:
+            warning = ((warning + " ") if warning else "") + \
+                "Max quality: face/hand detailer add-on is not ready, so the automatic detail pass was skipped."
+    return item, warning
+
+
+def _continuous_loop(body):
+    """Generate one image at a time until stopped or an error occurs.
+    Blank seed = fresh random seed each round; pinned seed increments.
+    SFW mode is read fresh each round inside generate(), so flipping the
+    SFW switch mid-loop takes effect on the next image."""
+    base_seed = body.get("seed")
+    rounds = 0
+    try:
+        while True:
+            with continuous_lock:
+                if continuous_state["stop_requested"]:
+                    break
+            round_body = dict(body)
+            if base_seed not in (None, ""):
+                round_body["seed"] = int(base_seed) + rounds
+            if round_body.get("vary_pose"):
+                # Rotate one pose phrase per round so Continuous cannot
+                # settle into a single pose rut.
+                round_body["pose_index"] = rounds
+                with continuous_lock:
+                    continuous_state["pose"] = \
+                        POSE_VARIETY[rounds % len(POSE_VARIETY)]
+            def _phase(phase):
+                with continuous_lock:
+                    continuous_state["phase"] = phase
+            item, _warning = generate_one(round_body, progress_callback=_phase)
+            rounds += 1
+            with continuous_lock:
+                continuous_state["generated"] = rounds
+                continuous_state["last_item_id"] = item.get("id")
+    except Exception as e:
+        with continuous_lock:
+            continuous_state["error"] = str(e)
+    finally:
+        with continuous_lock:
+            continuous_state["running"] = False
+            continuous_state["stop_requested"] = False
+            continuous_state["phase"] = "idle"
+
+
+def start_continuous(body):
+    if not str(body.get("prompt", "")).strip():
+        raise ValueError("prompt is required")
+    fmt = str(body.get("format", "portrait"))
+    tier = str(body.get("resolution", "native"))
+    if tier not in SIZE_PRESETS or fmt not in SIZE_PRESETS[tier]:
+        raise ValueError("Unknown format/resolution preset.")
+    with continuous_lock:
+        if continuous_state["running"]:
+            raise RuntimeError("Continuous generation is already running. "
+                               "Stop it before starting another.")
+        try:
+            passes = max(0, min(2, int(body.get("auto_refine_passes", 0))))
+        except Exception:
+            passes = 0
+        continuous_state.update({"running": True, "generated": 0,
+                                 "stop_requested": False, "error": None,
+                                 "started_at": int(time.time()),
+                                 "last_item_id": None, "phase": "generating",
+                                 "quality": quality_preset(body.get("quality"))[0],
+                                 "auto_refine_passes": passes,
+                                 "vary_pose": bool(body.get("vary_pose")),
+                                 "pose": (POSE_VARIETY[0]
+                                          if body.get("vary_pose") else None)})
+    threading.Thread(target=_continuous_loop, args=(dict(body),),
+                     daemon=True).start()
+    return dict(continuous_state)
+
+
+def stop_continuous():
+    with continuous_lock:
+        if continuous_state["running"]:
+            continuous_state["stop_requested"] = True
+        return dict(continuous_state)
+
+
+
+# --- Example character seeding (v0.18.8) ---
+# First run only: if no characters exist yet and examples/maia ships
+# beside the app, seed Maia (fictional, 28, SFW images only) so new
+# users can play with Use this person / Use this setting immediately.
+# A config marker (example_seeded) means deleting her is permanent —
+# she never re-seeds. Existing libraries are never touched.
+EXAMPLE_DIR = ROOT / "examples" / "maia"
+EXAMPLE_IMAGES = [
+    ("maia-cafe.webp", "sunny cafe, teal sweater, smiling at the camera"),
+    ("maia-forest.webp", "autumn forest trail, denim jacket over a white top"),
+    ("maia-library.webp", "bright library, navy blazer, holding a book"),
+    ("maia-city-rain.webp", "rainy city street, yellow raincoat, holding an umbrella"),
+]
+EXAMPLE_CHARACTER = {'name': 'Maia', 'age': 28, 'presets': {'gender': {'choice': 'pinned', 'value': 'Female', 'prompt': 'adult woman'}, 'skinTone': {'choice': 'pinned', 'value': 'Fair', 'prompt': 'fair skin with light freckling'}, 'ethnicity': {'choice': 'pinned', 'value': 'White', 'prompt': 'European facial features'}, 'hairStyle': {'choice': 'pinned', 'value': 'Wavy', 'prompt': 'wavy hair'}, 'hairColor': {'choice': 'pinned', 'value': 'Dark brown', 'prompt': 'dark brown hair'}, 'eyeColor': {'choice': 'pinned', 'value': 'Hazel', 'prompt': 'hazel eyes'}, 'bodyType': {'choice': 'pinned', 'value': 'Slim', 'prompt': 'slim build'}}, 'spec': {'faceShape': 'soft oval face', 'eyes': 'warm hazel eyes', 'nose': 'straight nose', 'lips': 'natural lips', 'trait': 'light freckles across the nose and cheeks', 'expression': 'gentle friendly smile'}, 'personality': 'Warm, curious, and easygoing. Maia is the example character who ships with the studio — a friendly starting point for learning how characters, identity references, and settings work. She likes asking questions and is happy to be restyled, renamed, or replaced entirely by your own characters.', 'backstory': 'Maia is a fictional 28-year-old illustrator who works from cafes, hikes forest trails on weekends, haunts the local library, and never lets a rainy city day slow her down. She exists so new users have someone to experiment with out of the box: try "Use this person" with her cafe portrait, then "Use this setting" from her forest, library, or rainy-city photos.', 'likes': "coffee, autumn forests, libraries, rainy-day walks, sketching strangers' dogs", 'dislikes': 'being rushed, blurry photos, running out of notebook pages'}
+
+def seed_example_character():
+    """Seed Maia once on a fresh install. Returns True if seeded."""
+    if CONFIG.get("example_seeded"):
+        return False
+    if load_characters():
+        # Existing library: never seed, and don't reconsider later.
+        CONFIG["example_seeded"] = True
+        save_config()
+        return False
+    if not all((EXAMPLE_DIR / name).exists() for name, _ in EXAMPLE_IMAGES):
+        return False  # examples not present; leave marker unset
+    ids = {}
+    for name, scene in EXAMPLE_IMAGES:
+        item = import_image((EXAMPLE_DIR / name).read_bytes(), name, "sfw")
+        items = load_gallery()
+        for it in items:
+            if it.get("id") == item["id"]:
+                it["character"] = {"name": "Maia", "age": 28}
+                it["setting"] = {"scene": scene}
+                it["prompt"] = scene
+                it["example"] = True
+        save_gallery(items)
+        ids[name] = item["id"]
+    body = dict(EXAMPLE_CHARACTER)
+    body["spec"] = EXAMPLE_CHARACTER["spec"]
+    body["default_portrait_id"] = ids["maia-cafe.webp"]
+    body["reference_id"] = ids["maia-cafe.webp"]
+    with characters_lock:
+        char = sanitize_character(body)
+        chars = load_characters()
+        chars.insert(0, char)
+        save_characters(chars)
+    items = load_gallery()
+    for it in items:
+        if it.get("id") in ids.values():
+            it["character_id"] = char["id"]
+            it["character_name"] = char["name"]
+    save_gallery(items)
+    notes_file = EXAMPLE_DIR / "maia-notes.md"
+    if notes_file.exists():
+        kd = knowledge_dir(char["id"])
+        kd.mkdir(parents=True, exist_ok=True)
+        (kd / "maia-notes.md").write_bytes(notes_file.read_bytes())
+    CONFIG["example_seeded"] = True
+    save_config()
+    return True
+
+
+
+# --- Update version checking (v0.19.3) ---
+# Release zips are named local-photoreal-prototype-v<version>.zip, but the
+# updater never trusts the filename: it reads VERSION out of the zip's
+# app.py and compares it with the running version before installing.
+def parse_version(text):
+    """'0.19.3' -> (0, 19, 3); None if not a plain dotted version."""
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", str(text or "").strip())
+    return tuple(int(p) for p in m.groups()) if m else None
+
+def _is_next_sequential(current, incoming):
+    """True for the immediate next release: patch+1, minor+1.0, major+1.0.0."""
+    return incoming in ((current[0], current[1], current[2] + 1),
+                        (current[0], current[1] + 1, 0),
+                        (current[0] + 1, 0, 0))
+
+def classify_update(current_text, incoming_text):
+    """Return (kind, message): next | same | older | skip."""
+    current, incoming = parse_version(current_text), parse_version(incoming_text)
+    if incoming == current:
+        return "same", (f"This update is v{incoming_text}, the same version "
+                        f"you are already running (v{current_text}). "
+                        "Install it anyway?")
+    if incoming < current:
+        return "older", (f"WARNING: this update is v{incoming_text}, which is "
+                         f"OLDER than the version you are running "
+                         f"(v{current_text}). Installing it would downgrade "
+                         "the studio and could lose newer features. Are you "
+                         "sure this is the right file?")
+    if _is_next_sequential(current, incoming):
+        return "next", (f"Update v{current_text} -> v{incoming_text} "
+                        "(next sequential release).")
+    return "skip", (f"This update jumps from v{current_text} straight to "
+                    f"v{incoming_text}, skipping versions in between. That "
+                    "is allowed — one update installs everything — but "
+                    "check it is the file you meant to pick. Install it?")
+
+class UpdateConfirmationNeeded(Exception):
+    def __init__(self, current, incoming, kind, message):
+        super().__init__(message)
+        self.current, self.incoming = current, incoming
+        self.kind, self.message = kind, message
+
+def incoming_update_version(blob):
+    """Read VERSION from the app.py inside an update zip."""
+    if len(blob) > 20 * 1024 * 1024:
+        raise ValueError("Update zip is too large (over 20 MB).")
+    try:
+        zf = zipfile.ZipFile(BytesIO(blob))
+    except Exception:
+        raise ValueError("That file is not a readable zip.")
+    names = {n.replace("\\", "/"): n for n in zf.namelist()
+             if not n.endswith("/")}
+    member = names.get("app.py") or names.get("local-photoreal-prototype/app.py")
+    if not member:
+        raise ValueError("Update zip must contain app.py and static/index.html "
+                         "(optionally inside a local-photoreal-prototype folder).")
+    text = zf.read(member).decode("utf-8", errors="replace")
+    m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', text, re.M)
+    if not m or not parse_version(m.group(1)):
+        raise ValueError("Could not find a version number in that update "
+                         "file, so it was not installed. Pick a release zip "
+                         "named like local-photoreal-prototype-v0.19.3.zip.")
+    return m.group(1)
+
+def install_update_zip(blob, confirm=False):
+    """Install an update zip, preserving config.json and data/ entirely.
+
+    Unless confirm=True, a same-version, older (downgrade), or
+    version-skipping zip raises UpdateConfirmationNeeded and nothing
+    is installed; the UI asks the user and resubmits with confirm.
+    """
+    incoming = incoming_update_version(blob)
+    kind, message = classify_update(VERSION, incoming)
+    if kind != "next" and not confirm:
+        raise UpdateConfirmationNeeded(VERSION, incoming, kind, message)
+    if len(blob) > 20 * 1024 * 1024:
+        raise ValueError("Update zip is too large (over 20 MB).")
+    try:
+        zf = zipfile.ZipFile(BytesIO(blob))
+    except Exception:
+        raise ValueError("That file is not a readable zip.")
+    # Accept either app.py at zip root or local-photoreal-prototype/app.py.
+    names = {n.replace("\\", "/"): n for n in zf.namelist() if not n.endswith("/")}
+    prefix = ""
+    if "app.py" not in names and "local-photoreal-prototype/app.py" in names:
+        prefix = "local-photoreal-prototype/"
+    found = {}
+    for rel in UPDATE_ALLOWED:
+        key = prefix + rel
+        if key in names:
+            found[rel] = names[key]
+    if "app.py" not in found or "static/index.html" not in found:
+        raise ValueError("Update zip must contain app.py and static/index.html (optionally inside a local-photoreal-prototype folder).")
+    # Validate contents before touching anything.
+    payloads = {}
+    for rel, member in found.items():
+        data = zf.read(member)
+        if rel == "app.py":
+            compile(data.decode("utf-8"), "app.py", "exec")  # syntax check only
+        payloads[rel] = data
+    backup = DATA / "backups" / time.strftime("%Y%m%d-%H%M%S")
+    backup.mkdir(parents=True, exist_ok=True)
+    for rel in payloads:
+        current = ROOT / rel
+        if current.exists():
+            dest = backup / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(current.read_bytes())
+    for rel, data in payloads.items():
+        dest = ROOT / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return sorted(payloads), str(backup)
+
+
+# --- GitHub update checking (v0.19.8) ---
+# Releases live on GitHub (default Cere-Tech/omnius-studio). The studio
+# checks the latest release, offers it via the version badge + Admin
+# panel, verifies sha256 when the release provides one, and installs
+# through the same install_update_zip flow as a manual zip. Automatic
+# updates (opt-in, stable only) never interrupt generation/Continuous.
+update_state = {"checked_at": None, "available": False, "latest_version": None,
+                "prerelease": False, "notes": "", "html_url": "",
+                "asset_name": None, "error": None, "installed_version": None,
+                "deferred": False}
+_update_lock = threading.Lock()
+GITHUB_API = "https://api.github.com"
+
+def validate_update_repo(raw):
+    repo = str(raw or "").strip().strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("Update repository must look like owner/name, "
+                         "for example Cere-Tech/omnius-studio.")
+    return repo
+
+def _github_fetch(url, timeout=10):
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"Omnius-Studio/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+def _release_checksum(release, asset_name):
+    """sha256 from a .sha256 asset or a checksum line in the notes."""
+    for a in release.get("assets") or []:
+        name = a.get("name") or ""
+        if name in (asset_name + ".sha256", "checksums.txt", "SHA256SUMS"):
+            try:
+                text = _github_fetch(a["browser_download_url"]).decode(
+                    "utf-8", "replace")
+            except Exception:
+                continue
+            for line in text.splitlines():
+                m = re.search(r"\b([0-9a-fA-F]{64})\b", line)
+                if m and (asset_name in line or name.endswith(".sha256")):
+                    return m.group(1).lower()
+    m = re.search(r"sha256[:\s]+([0-9a-fA-F]{64})",
+                  release.get("body") or "", re.I)
+    return m.group(1).lower() if m else None
+
+def parse_github_release(release):
+    tag = str(release.get("tag_name") or "").strip().lstrip("vV")
+    if not parse_version(tag):
+        raise ValueError("Latest GitHub release has no usable version tag.")
+    asset = next((a for a in release.get("assets") or []
+                  if re.fullmatch(r"omnius-studio-v[\d.]+\.zip",
+                                  a.get("name") or "")), None)
+    return {"latest_version": tag,
+            "prerelease": bool(release.get("prerelease")),
+            "notes": (release.get("body") or "")[:4000],
+            "html_url": release.get("html_url") or "",
+            "asset_name": asset.get("name") if asset else None,
+            "asset_url": asset.get("browser_download_url") if asset else None,
+            "checksum": _release_checksum(release, asset["name"])
+                        if asset else None}
+
+def update_payload():
+    return {"current_version": VERSION,
+            "repo": CONFIG.get("update_repo") or "Cere-Tech/omnius-studio",
+            "auto_update_stable": bool(CONFIG.get("auto_update_stable")),
+            **{k: update_state[k] for k in
+               ("checked_at", "available", "latest_version", "prerelease",
+                "notes", "html_url", "asset_name", "error",
+                "installed_version", "deferred")}}
+
+def check_for_updates(force=False):
+    """Check GitHub Releases; cached 1h unless forced. Offline = plain
+    error in the payload, never an exception to the page."""
+    now = time.time()
+    if (not force and update_state["checked_at"]
+            and now - update_state["checked_at"] < 3600):
+        return update_payload()
+    repo = validate_update_repo(CONFIG.get("update_repo"))
+    try:
+        raw = _github_fetch(f"{GITHUB_API}/repos/{repo}/releases/latest")
+        info = parse_github_release(json.loads(raw.decode("utf-8")))
+    except Exception as e:
+        update_state.update({"checked_at": now, "error":
+            "Could not check for updates (offline, or the repository "
+            f"{repo} has no releases yet). {e}"})
+        return update_payload()
+    update_state.update(info)
+    update_state["checked_at"] = now
+    update_state["error"] = None
+    update_state["available"] = bool(
+        parse_version(info["latest_version"]) > parse_version(VERSION)
+        and info["asset_url"])
+    CONFIG["update_last_check_at"] = now
+    save_config()
+    return update_payload()
+
+def generation_busy():
+    return bool(progress_state.get("active")
+                or continuous_state.get("running")
+                or _usage_job_depth > 0)
+
+def install_latest_update(confirm=False, automatic=False):
+    payload = check_for_updates(force=True)
+    if payload["error"]:
+        raise ValueError(payload["error"])
+    if not payload["available"]:
+        return {**payload, "message": "You're up to date."}
+    if automatic and payload["prerelease"]:
+        return {**payload, "message": "Latest release is a prerelease; "
+                                      "automatic updates install stable only."}
+    if generation_busy():
+        update_state["deferred"] = True
+        raise ValueError("Generation is running, so the update is "
+                         "deferred until it finishes. Nothing was installed.")
+    blob = _github_fetch(update_state["asset_url"], timeout=120)
+    expected = update_state.get("checksum")
+    if expected and hashlib.sha256(blob).hexdigest() != expected:
+        raise ValueError("Downloaded update failed its sha256 checksum "
+                         "check, so it was NOT installed.")
+    updated, backup = install_update_zip(blob, confirm=confirm)
+    update_state.update({"installed_version": payload["latest_version"],
+                         "deferred": False})
+    return {**update_payload(), "updated": updated, "backup": backup,
+            "checksum_verified": bool(expected),
+            "message": f"Omnius Studio v{payload['latest_version']} "
+                       "installed. Restart the dashboard (Admin → Update "
+                       "UI / restart dashboard) to run it. Characters, "
+                       "gallery, and settings were preserved."}
+
+def _auto_update_thread():
+    try:
+        payload = check_for_updates()
+        if not (CONFIG.get("auto_update_stable") and payload["available"]
+                and not payload["prerelease"]):
+            return
+        while generation_busy():  # defer until idle, never interrupt
+            update_state["deferred"] = True
+            time.sleep(15)
+        install_latest_update(confirm=True, automatic=True)
+        print(f"Auto-updated to v{update_state['installed_version']}; "
+              "restart the dashboard to run it.")
+    except Exception as e:
+        print("Automatic update skipped:", e)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        print("%s - %s" % (self.address_string(), fmt % args))
+
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if not length:
+            return {}
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            data = (STATIC / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/state":
+            self.send_json({"mode": state["mode"], "version": VERSION,
+                            "checkpoint": CONFIG["checkpoint"],
+                            "width": CONFIG["width"],
+                            "height": CONFIG["height"],
+                            "steps": CONFIG["steps"], "cfg": CONFIG["cfg"],
+                            "keeper_folder": CONFIG.get("keeper_folder", ""),
+                            "quality": quality_preset()[0],
+                            "quality_presets": QUALITY_PRESETS,
+                            "engine": engine_mode_payload(),
+                            "update": update_payload()})
+            return
+        if path == "/api/update/check":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            force = (qs.get("force", [""])[0] in ("1", "true", "yes"))
+            try:
+                self.send_json(check_for_updates(force=force))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/health":
+            try:
+                comfy_request("/system_stats", timeout=5)
+                self.send_json({"comfy": "ok", "url": current_comfy_url(),
+                                "identity": identity_addon_status(), "detailer": detailer_status()})
+            except Exception as e:
+                self.send_json({"comfy": "unreachable",
+                                "url": current_comfy_url(),
+                                "detail": str(e)}, code=502)
+            return
+        if path == "/api/engine":
+            self.send_json(engine_status())
+            return
+        if path == "/api/engine/mode":
+            self.send_json(engine_mode_payload())
+            return
+        if path == "/api/progress":
+            payload = dict(progress_state)
+            payload["continuous"] = dict(continuous_state)
+            self.send_json(payload)
+            return
+        if path == "/api/characters":
+            self.send_json({"mode": state["mode"], "version": VERSION,
+                            "characters": [enrich_character(c)
+                                           for c in load_characters()]})
+            return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/export$", path)
+        if m:
+            try:
+                blob, filename = export_character_bundle(m.group(1))
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404)
+                return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403)
+                return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="' + filename + '"')
+            self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            self.wfile.write(blob)
+            return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/knowledge(/search)?$", path)
+        if m:
+            char_id = m.group(1)
+            if not character_exists(char_id):
+                self.send_json({"error": "character not found"}, code=404)
+                return
+            if m.group(2):
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                try:
+                    results = search_knowledge(char_id, (qs.get("q") or [""])[0])
+                except ValueError as e:
+                    self.send_json({"error": str(e)}, code=400)
+                    return
+                self.send_json({"results": results})
+            else:
+                self.send_json({"files": list_knowledge(char_id)})
+            return
+        if path == "/api/admin/search":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            chars = [c for c in load_characters() if owner_matches(c, q)]
+            images = [i for i in load_gallery() if owner_matches(i, q)]
+            if state["mode"] == "sfw":
+                images = [i for i in images if i.get("rating") == "sfw"]
+            accounts = {}
+            for rec, kind in ([(c, "characters") for c in chars]
+                              + [(i, "images") for i in images]):
+                owner = normalize_owner(rec.get("owner"))
+                key = (owner["username"].lower(), owner["user_id"].lower())
+                acct = accounts.setdefault(key, {"owner": owner,
+                                                 "characters": 0,
+                                                 "images": 0})
+                acct[kind] += 1
+            self.send_json({"mode": state["mode"], "version": VERSION,
+                            "query": q,
+                            "counts": {"characters": len(chars),
+                                       "images": len(images)},
+                            "accounts": sorted(
+                                accounts.values(),
+                                key=lambda a: a["owner"]["username"].lower()),
+                            # Compact by design (v0.18.5): at most 20
+                            # character rows, and image results are a
+                            # count only — the gallery (right side) shows
+                            # matching images via /api/gallery?owner=…
+                            # instead of duplicating them in Admin.
+                            "characters": [enrich_character(c)
+                                           for c in chars[:20]],
+                            "images": []})
+            return
+        if path == "/api/admin/account":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            q = ((qs.get("q") or [""])[0]).strip().lower()
+            def exact_owner(rec):
+                owner = normalize_owner(rec.get("owner"))
+                return q in (owner["username"].lower(),
+                             owner["user_id"].lower())
+            chars = [c for c in load_characters() if exact_owner(c)]
+            images = [i for i in load_gallery() if exact_owner(i)]
+            if not chars and not images:
+                # Fall back to substring match so a partial search key
+                # still resolves to the account it was found through.
+                chars = [c for c in load_characters() if owner_matches(c, q)]
+                images = [i for i in load_gallery() if owner_matches(i, q)]
+            if state["mode"] == "sfw":
+                images = [i for i in images if i.get("rating") == "sfw"]
+            owner = normalize_owner((chars or images or [{}])[0].get("owner")) \
+                if (chars or images) else {"username": q or "admin",
+                                           "user_id": q or "admin"}
+            self.send_json({"mode": state["mode"], "version": VERSION,
+                            "account": owner,
+                            "counts": {"characters": len(chars),
+                                       "images": len(images)},
+                            "characters": [enrich_character(c)
+                                           for c in chars[:100]],
+                            "recent_images": enrich_gallery_items(images[:24])})
+            return
+        if path == "/api/gallery":
+            # keep_blank_values: owner= (empty) means "all owners" and must
+            # not be dropped by parse_qs.
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                       keep_blank_values=True)
+            tab = (qs.get("tab") or ["gallery"])[0]
+            try:
+                page = max(1, int((qs.get("page") or ["1"])[0]))
+            except Exception:
+                page = 1
+            items = load_gallery()
+            if state["mode"] == "sfw":
+                items = [i for i in items if i.get("rating") == "sfw"]
+            # Originals: auto-refine intermediates (marked), plus older
+            # images that a refined copy was made from.
+            refined_from_ids = {i.get("refined_from") for i in items if i.get("refined_from")}
+            def is_original(i):
+                return i.get("collection") == "original" or i.get("id") in refined_from_ids
+            originals = [i for i in items if is_original(i)]
+            main = [i for i in items if not is_original(i)]
+            gallery = main[:48]
+            archive = main[48:]
+            favorites = [i for i in items if i.get("favorite")]
+            modified = [i for i in items if i.get("upscale_factor")
+                        or i.get("refined_from") or i.get("detailed_from")
+                        or i.get("inpainted_from")]
+            # Auto = auto-refine passes (flagged since v0.17.0); everything
+            # else modified (clicked Refine/Detail/Upscale, plus legacy
+            # refined images from before the flag existed) is Manual.
+            modified_auto = [i for i in modified if i.get("auto_refine")]
+            modified_manual = [i for i in modified if not i.get("auto_refine")]
+            # Uploads: images brought in from elsewhere (image import, plus
+            # portrait/reference images restored from character bundles).
+            uploads = [i for i in items if i.get("imported")]
+            # Blended: generations made from two identity references.
+            blended = [i for i in items if i.get("blend_references")]
+            character_filter = (qs.get("character") or [""])[0]
+            character_images = [i for i in items
+                                if character_filter
+                                and i.get("character_id") == character_filter]
+            # Owner filter (Admin search "View matching images"): presence
+            # of the parameter matters — owner= (empty) means all owners.
+            owner_filter = (qs.get("owner") or [""])[0] if "owner" in qs else None
+            owner_images = [i for i in items
+                            if owner_filter is not None
+                            and owner_matches(i, owner_filter)]
+            sub = (qs.get("sub") or ["all"])[0]
+            if sub not in ("all", "auto", "manual"):
+                sub = "all"
+            counts = {"gallery": len(gallery), "originals": len(originals),
+                      "archive": len(archive), "favorites": len(favorites),
+                      "modified": len(modified),
+                      "modified_auto": len(modified_auto),
+                      "modified_manual": len(modified_manual),
+                      "uploads": len(uploads), "blended": len(blended),
+                      "character_images": len(character_images),
+                      "owner_images": len(owner_images)}
+            if tab == "originals":
+                pool, per_page = originals, 96
+            elif tab == "archive":
+                pool, per_page = archive, 96
+            elif tab == "favorites":
+                pool, per_page = favorites, 96
+            elif tab == "modified":
+                pool = {"auto": modified_auto, "manual": modified_manual}.get(sub, modified)
+                per_page = 96
+            elif tab == "uploads":
+                pool, per_page = uploads, 96
+            elif tab == "blended":
+                pool, per_page = blended, 96
+            else:
+                tab, pool, per_page = "gallery", gallery, 48
+            if character_filter:
+                pool, per_page = character_images, 96
+            if owner_filter is not None:
+                pool = [i for i in owner_images
+                        if not character_filter
+                        or i.get("character_id") == character_filter]
+                per_page = 96
+            pages = max(1, (len(pool) + per_page - 1) // per_page)
+            page = min(page, pages)
+            chunk = pool[(page - 1) * per_page: page * per_page]
+            self.send_json({"mode": state["mode"], "version": VERSION,
+                            "tab": tab, "sub": sub, "page": page, "pages": pages,
+                            "character_filter": character_filter or None,
+                            "owner_filter": owner_filter,
+                            "counts": counts,
+                            "items": enrich_gallery_items(chunk)})
+            return
+        if path.startswith("/images/"):
+            name = Path(path).name
+            # Server-side rating check: adult images are not served in SFW mode.
+            item = next((i for i in load_gallery()
+                         if i.get("file") == name), None)
+            if item and state["mode"] == "sfw" and item.get("rating") != "sfw":
+                self.send_json({"error": "Hidden in SFW mode"}, code=403)
+                return
+            f = IMAGES / name
+            if not f.exists():
+                self.send_json({"error": "not found"}, code=404)
+                return
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(Path(name).suffix.lower(), "image/png"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_json({"error": "not found"}, code=404)
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/update":
+            length = int(self.headers.get("Content-Length", 0))
+            blob = self.rfile.read(length) if length else b""
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            confirm = (query.get("confirm", [""])[0] in ("1", "true", "yes")
+                       or self.headers.get("X-Update-Confirm", "") in ("1", "true", "yes"))
+            try:
+                updated, backup = install_update_zip(blob, confirm=confirm)
+            except UpdateConfirmationNeeded as e:
+                self.send_json({"needs_confirmation": True,
+                                "current": e.current, "incoming": e.incoming,
+                                "kind": e.kind, "message": e.message,
+                                "error": e.message}, code=409)
+                return
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            self.send_json({"updated": updated, "backup": backup,
+                            "version": incoming_update_version(blob),
+                            "message": "Update installed. Press the Update UI / restart dashboard button (right under the Update button) and the page will reload itself — or close this dashboard black window, run start_prototype.bat again, then refresh the page. Your gallery and settings were preserved."})
+            return
+        if path in ("/api/update/check", "/api/update/settings",
+                    "/api/update/install-latest"):
+            try:
+                body = self.read_json()
+            except Exception:
+                body = {}
+            try:
+                if path == "/api/update/settings":
+                    if "repo" in body:
+                        CONFIG["update_repo"] = validate_update_repo(body["repo"])
+                    if "auto_update_stable" in body:
+                        CONFIG["auto_update_stable"] = bool(
+                            body["auto_update_stable"])
+                    save_config()
+                    self.send_json(update_payload())
+                elif path == "/api/update/check":
+                    self.send_json(check_for_updates(
+                        force=bool(body.get("force", True))))
+                else:
+                    self.send_json(install_latest_update(
+                        confirm=bool(body.get("confirm"))))
+            except UpdateConfirmationNeeded as e:
+                self.send_json({"needs_confirmation": True,
+                                "current": e.current, "incoming": e.incoming,
+                                "kind": e.kind, "message": e.message,
+                                "error": e.message}, code=409)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=502)
+            return
+        if path == "/api/characters/import":
+            length = int(self.headers.get("Content-Length", 0))
+            if length > BUNDLE_MAX_UNCOMPRESSED:
+                self.send_json({"error": "Character bundle is larger than 200 MB."}, code=400)
+                return
+            blob = self.rfile.read(length) if length else b""
+            try:
+                char = import_character_bundle(blob)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            self.send_json({"character": char, "created": True})
+            return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/knowledge$", path)
+        if m or path == "/api/import-image":
+            length = int(self.headers.get("Content-Length", 0))
+            blob = self.rfile.read(length) if length else b""
+            filename = self.headers.get("X-Filename", "")
+            try:
+                if m:
+                    char_id = m.group(1)
+                    if not character_exists(char_id):
+                        self.send_json({"error": "character not found"}, code=404)
+                        return
+                    if len(blob) > KNOWLEDGE_MAX_BYTES:
+                        raise ValueError("Knowledge file is larger than 20 MB.")
+                    if not blob:
+                        raise ValueError("No file data received.")
+                    name = sanitize_knowledge_name(filename)
+                    d = knowledge_dir(char_id)
+                    d.mkdir(parents=True, exist_ok=True)
+                    # Decode leniently and store plain UTF-8 text, chunk-friendly.
+                    text = blob.decode("utf-8", errors="replace")
+                    (d / name).write_text(text, encoding="utf-8")
+                    self.send_json({"file": {"name": name,
+                                             "size": len(text.encode("utf-8")),
+                                             "chars": len(text)},
+                                    "files": list_knowledge(char_id)})
+                else:
+                    rating = str(self.headers.get("X-Rating", "")).lower()
+                    item = import_image(blob, filename, rating)
+                    self.send_json({"item": item})
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        try:
+            body = self.read_json()
+        except Exception:
+            self.send_json({"error": "invalid JSON"}, code=400)
+            return
+        if path == "/api/engine/mode":
+            try:
+                self.send_json(set_engine_mode(body))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/engine/usage":
+            try:
+                action = str(body.get("action") or "")
+                if action == "log":
+                    self.send_json(log_manual_usage(body))
+                else:
+                    self.send_json(save_usage_rates(body))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, 400)
+            return
+        if path == "/api/engine/balance":
+            try:
+                self.send_json(set_remote_balance(body))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/engine/test":
+            try:
+                self.send_json(test_remote_connection(body.get("remote_url")))
+            except ValueError as e:
+                self.send_json({"ok": False, "error": str(e)}, code=400)
+            except ConnectionError as e:
+                self.send_json({"ok": False, "error": str(e)}, code=502)
+            return
+        if path in ("/api/engine/launch", "/api/engine/stop",
+                    "/api/engine/restart"):
+            try:
+                if path.endswith("/launch"):
+                    result = launch_engine()
+                elif path.endswith("/stop"):
+                    result = stop_engine()
+                else:
+                    stop_engine()
+                    for _ in range(30):
+                        if not comfy_reachable(timeout=1):
+                            break
+                        time.sleep(0.5)
+                    result = launch_engine()
+                    result["message"] = ("Restarting ComfyUI engine. " +
+                                         result.get("message", ""))
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json(result)
+            return
+        if path == "/api/mode":
+            target = body.get("mode")
+            if target not in ("adult", "sfw"):
+                self.send_json({"error": "mode must be adult or sfw"}, code=400)
+                return
+            if target == "adult" and state["mode"] == "sfw":
+                if str(body.get("pin", "")) != str(CONFIG["adult_pin"]):
+                    self.send_json({"error": "Wrong PIN"}, code=403)
+                    return
+            state["mode"] = target
+            self.send_json({"mode": state["mode"]})
+            return
+        if path == "/api/rating":
+            rating = str(body.get("rating", "")).lower()
+            if rating not in ("sfw", "nsfw"):
+                self.send_json({"error": "rating must be sfw or nsfw"}, code=400)
+                return
+            items = load_gallery()
+            item = next((i for i in items if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            # Internal value stays "adult" for NSFW so older gallery data and
+            # SFW filtering continue to work unchanged.
+            item["rating"] = "sfw" if rating == "sfw" else "adult"
+            save_gallery(items)
+            self.send_json({"item": item})
+            return
+        if path == "/api/dashboard/restart":
+            self.send_json({"message": "Restarting dashboard… this page will reload itself when the new dashboard is up."})
+            restart_dashboard()
+            return
+        if path == "/api/upscale":
+            item = next((i for i in load_gallery() if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            try:
+                factor = int(body.get("factor", 2))
+            except Exception:
+                factor = 2
+            try:
+                new_item = upscale_image(item, factor)
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json({"item": new_item})
+            return
+        if path == "/api/refine":
+            item = next((i for i in load_gallery() if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            try:
+                denoise = float(body.get("denoise", 0.35))
+            except Exception:
+                denoise = 0.35
+            try:
+                new_item = refine_image(item, denoise)
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json({"item": new_item})
+            return
+        if path == "/api/detail":
+            item = next((i for i in load_gallery() if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            try:
+                new_item = detail_image(item)
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json({"item": new_item})
+            return
+        if path == "/api/inpaint":
+            item = next((i for i in load_gallery() if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            if state["mode"] == "sfw" and item.get("rating") != "sfw":
+                self.send_json({"error": "That image is flagged NSFW, so it cannot be edited while SFW mode is on."}, code=403)
+                return
+            try:
+                mask_blob = decode_mask_png(body.get("mask_base64_png"), item)
+                denoise = float(body.get("denoise", 0.75))
+            except (ValueError, TypeError) as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            try:
+                new_item = inpaint_image(item, mask_blob,
+                                         body.get("prompt", ""), denoise)
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403)
+                return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            except ConnectionError as e:
+                self.send_json({"error": str(e)}, code=503)
+                return
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json({"item": new_item})
+            return
+        if path == "/api/favorite":
+            items = load_gallery()
+            item = next((i for i in items if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404)
+                return
+            item["favorite"] = not bool(item.get("favorite"))
+            save_gallery(items)
+            self.send_json({"id": item["id"], "favorite": item["favorite"]})
+            return
+        if path == "/api/images/assign":
+            ids = body.get("ids")
+            char_id = str(body.get("character_id", ""))
+            if not isinstance(ids, list) or not ids:
+                self.send_json({"error": "Select at least one image first."}, code=400)
+                return
+            if len(ids) > 500:
+                self.send_json({"error": "Too many images in one assignment (max 500)."}, code=400)
+                return
+            char = next((c for c in load_characters()
+                         if c.get("id") == char_id), None)
+            if not char:
+                self.send_json({"error": "character not found"}, code=404)
+                return
+            wanted = [str(i) for i in ids]
+            items = load_gallery()
+            found = {i.get("id") for i in items}
+            missing = [i for i in wanted if i not in found]
+            if missing:
+                self.send_json({"error": f"{len(missing)} selected image(s) were not found in the gallery."}, code=400)
+                return
+            # Metadata only: assignment never changes rating/visibility,
+            # so SFW lists still hide NSFW images exactly as before.
+            assigned = 0
+            for item in items:
+                if item.get("id") in set(wanted):
+                    item["character_id"] = char["id"]
+                    item["character_name"] = char["name"]
+                    ensure_owner(item)
+                    assigned += 1
+            save_gallery(items)
+            self.send_json({"assigned": assigned,
+                            "character_id": char["id"],
+                            "character_name": char["name"],
+                            "image_count": sum(1 for i in items
+                                               if i.get("character_id") == char["id"])})
+            return
+        if path == "/api/settings/quality":
+            quality_name, preset = quality_preset(body.get("quality"))
+            if str(body.get("quality", "")).lower() not in QUALITY_PRESETS:
+                self.send_json({"error": "Quality must be standard, high, or max."}, code=400)
+                return
+            CONFIG["quality_mode"] = quality_name
+            save_config()
+            self.send_json({"quality": quality_name, "preset": preset,
+                            "message": f"Quality set to {quality_name} "
+                                       f"({preset['steps']} steps, CFG {preset['cfg']})."})
+            return
+        if path == "/api/images/delete":
+            try:
+                self.send_json(delete_images(body.get("ids")))
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/settings/keeper":
+            try:
+                self.send_json(set_keeper_folder(body.get("keeper_folder")))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/images/keepers":
+            try:
+                self.send_json(copy_to_keepers(body.get("ids")))
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/generate/stop":
+            result = stop_continuous()
+            result["message"] = ("Stopping continuous generation after the "
+                                 "current image finishes." if result["running"]
+                                 else "Continuous generation is not running.")
+            self.send_json(result)
+            return
+        if path == "/api/generate/continuous":
+            try:
+                result = start_continuous(body)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, code=409)
+                return
+            result["message"] = ("Continuous generation started: one image at "
+                                 "a time until you press Stop, change the "
+                                 "Candidates dropdown, or an error occurs.")
+            self.send_json(result)
+            return
+        if path == "/api/characters":
+            with characters_lock:
+                items = load_characters()
+                char_id = body.get("id")
+                existing = None
+                if char_id:
+                    if not _ID_RE.match(str(char_id)):
+                        self.send_json({"error": "Invalid character id."}, code=400)
+                        return
+                    existing = next((c for c in items if c.get("id") == char_id), None)
+                try:
+                    char = sanitize_character(body, existing)
+                except ValueError as e:
+                    self.send_json({"error": str(e)}, code=400)
+                    return
+                if existing:
+                    items[items.index(existing)] = char
+                else:
+                    items.insert(0, char)
+                save_characters(items)
+            self.send_json({"character": enrich_character(char),
+                            "created": existing is None})
+            return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/knowledge/delete$", path)
+        if m:
+            char_id = m.group(1)
+            if not character_exists(char_id):
+                self.send_json({"error": "character not found"}, code=404)
+                return
+            try:
+                name = sanitize_knowledge_name(body.get("name", ""))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            f = knowledge_dir(char_id) / name
+            if not f.exists():
+                self.send_json({"error": "knowledge file not found"}, code=404)
+                return
+            f.unlink()
+            self.send_json({"deleted": name, "files": list_knowledge(char_id)})
+            return
+        if path == "/api/characters/delete":
+            char_id = str(body.get("id", ""))
+            if not _ID_RE.match(char_id):
+                self.send_json({"error": "Invalid character id."}, code=400)
+                return
+            with characters_lock:
+                items = load_characters()
+                kept = [c for c in items if c.get("id") != char_id]
+                if len(kept) == len(items):
+                    self.send_json({"error": "character not found"}, code=404)
+                    return
+                save_characters(kept)
+            shutil.rmtree(knowledge_dir(char_id), ignore_errors=True)
+            self.send_json({"deleted": char_id})
+            return
+        if path == "/api/generate":
+            with continuous_lock:
+                cont_running = continuous_state["running"]
+            if cont_running:
+                self.send_json({"error": "Continuous generation is running. "
+                                         "Stop it first, then generate."},
+                               code=409)
+                return
+            try:
+                item, warning = generate_one(body)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+                return
+            except ConnectionError as e:
+                self.send_json({"error": str(e)}, code=502)
+                return
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+                return
+            self.send_json({"item": item, "warning": warning})
+            return
+        self.send_json({"error": "not found"}, code=404)
+
+
+if __name__ == "__main__":
+    DATA.mkdir(parents=True, exist_ok=True)
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    try:
+        if seed_example_character():
+            print("Seeded example character Maia (SFW) for first run.")
+    except Exception as e:
+        print("Example character seeding skipped:", e)
+    port = int(CONFIG.get("port", 8765))
+    print(f"Prototype running at http://127.0.0.1:{port}")
+    print(f"Engine mode: {engine_mode()} · ComfyUI expected at {comfy_url_label()}")
+    print(f"Checkpoint: {CONFIG['checkpoint']}")
+    print("Mode starts as ADULT. Press Alt+S or ` in the page for SFW.")
+    threading.Thread(target=_auto_update_thread, daemon=True).start()
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
