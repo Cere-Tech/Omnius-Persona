@@ -27,6 +27,42 @@ memory or is painfully slow, use the fallback settings below.
 - Age-ambiguous terms are blocked in both modes. Characters are fictional
   adults, 21+.
 
+## The companion pipeline (roadmap)
+
+The full process Persona is building toward, stage by stage. Stop at
+any stage with a character who is already yours; each stage adds one
+layer to the same portable package.
+
+1. **Generate an image you like — Built.** Characters + Generate:
+   reroll/lock the face identity, generate, refine keepers, set her
+   portrait/reference. Package: manifest, identity spec, portrait.
+2. **Generate a voice style you like — Future.** Audition and save a
+   fictional voice reference + settings (candidates evaluated for
+   license/local fit; no voice controls in the app yet).
+   Package: + voice reference/settings.
+3. **Flesh out personality by chatting — Built.** Characters
+   (personality/backstory/likes/dislikes/knowledge) + Chat (many
+   conversations per character, bring your own OpenAI-compatible
+   model, demo echo until configured). Package: + personality and
+   knowledge today, memory/transcripts with package v2.
+4. **Sculpt reference set — Built.** Sculpt tab queues front/side/
+   back/face shots with ideal Humanoit alignment, identity-locked
+   and always SFW; download the labeled zip. Package: +
+   reference set/manifest (package v2 `model/references/`).
+5. **Humanoit rigged model — Built (manual) + Design (recipe).**
+   References → Photos → Auto Align in Humanoit, hand-sculpt,
+   groom/dress, export rigged GLB, import back into Sculpt's 3D
+   viewer. Package v2 design carries the recipe + clean GLB +
+   license manifest, stripping restricted publisher parts at export.
+6. **Video chatting — Design.** Type or talk, she video-chats back:
+   speech recognition → chat mind → her voice → real-time
+   portrait/3D animation, streaming, interruptible, SFW-governed,
+   cost shown per minute. Needs rented 4090-class hardware today;
+   engines stay swappable and license-checked.
+
+See FEATURES.md ("The companion pipeline") for inputs, outputs, and
+honest status per stage.
+
 ## Setup (Windows)
 
 ### 1. Install ComfyUI (portable)
@@ -874,3 +910,28 @@ Supersedes unpublished v0.20.4 — one release gets the Persona rename
 and reference sets together. Install proof: badge **v0.20.5**,
 Sculpt tab shows "Reference set for Humanoit fitting" with five
 editable shots, character cards + reference-set cards on the right.
+
+## v0.20.6 — Logo and favicon (2026-12-20)
+
+Omnius Persona now has a mark: a mask half human face, half gold
+wireframe on navy (chosen for readability at tiny browser-tab
+sizes). It appears as the favicon (16/32 PNG, ICO, Apple touch,
+192/512) and as a larger logo left of "Omnius Persona" in the
+header. SFW mode still discreetly reads "Persona". The page embeds
+the mark so it shows even when updating from older versions.
+
+Reference sets are now hard-SFW by construction: character
+description is allowlisted (anatomy presets and adult/scene free
+text stripped), outfit is modest full-coverage, shots are weighted
+solo / plain studio / head-to-feet, and Sculpt's right side shows
+blank shot cards under the character and bundle cards that fill in
+as each image completes (queued/generating/done/failed).
+Reference-set identity strength is locked at **75%** and quality at
+**Max** (selectors removed, server-enforced) so fitting inputs use
+the cleanest recipe automatically.
+
+Install proof: badge **v0.20.6**, logo left of the header name,
+matching favicon in the browser tab. Docs in this version also add
+the companion pipeline roadmap (above): image → voice style →
+personality by chatting → Sculpt references → Humanoit rigged
+model → video chatting, with Built/Design/Future status per stage.

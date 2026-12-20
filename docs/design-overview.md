@@ -32,9 +32,10 @@ access.
 2. Portable export/import bundles (done, format v1)
 3. Local/Remote engine switcher (done)
 4. Per-character LoRA training on rented GPU
-5. Chat layer (hosted open models first), group chats with a visible
-   speech queue, cast bundles
-6. Video, voice, 3D presence
+5. Chat layer (text built v0.20.3, bring-your-own model), group chats
+   with a visible speech queue, cast bundles
+6. Voice style, Sculpt/Humanoit 3D (reference sets + GLB built),
+   video presence — see companion pipeline below
 
 ## Trust & safety posture (for any future public version)
 
@@ -94,3 +95,42 @@ phase; some engines' model licenses are private-use only, so the call
 layer stays model-agnostic with clean-license alternatives evaluated
 before anything ships. The character package carries every sense:
 portrait, voice, personality, knowledge, memory, and 3D model/recipe.
+
+## Companion creation pipeline (roadmap, Chris 2026-12-20)
+
+The end-to-end process Persona is built around. Each stage adds one
+layer to the same portable character package; stopping at any stage
+still leaves a character the user owns outright.
+
+1. **Generate an image you like — Built.** Characters + Generate:
+   identity spec reroll/lock, candidates, refine/detail/upscale,
+   portrait/reference selection. Package: manifest, identity,
+   portrait.
+2. **Generate a voice style you like — Future.** Audition generated
+   fictional voice styles, save reference clip + settings. Candidates
+   (Chatterbox/Kokoro/Qwen3-TTS class) license/hardware-checked
+   before shipping; no voice UI yet. Package: + voice.
+3. **Flesh out personality by chatting — Built.** Personality/
+   backstory/likes/dislikes/knowledge in Characters; many saved
+   conversations per character in Chat (bring-your-own
+   OpenAI-compatible model, demo echo until configured). Package:
+   + personality/knowledge now, memory/transcripts in package v2.
+4. **Sculpt reference set — Built.** Sculpt tab queued batch:
+   front/side/back full-body + face front/profile, ideal Humanoit
+   alignment, identity-locked, always SFW, labeled zip download,
+   set cards + set gallery. Package: + references/manifest
+   (package v2 `model/references/`).
+5. **Humanoit rigged model — Built (manual) + Design (recipe).**
+   Humanoit References → Photos → Auto Align, hand sculpt/groom/
+   dress, rigged GLB export, GLB import + viewer in Sculpt.
+   Package v2 design: recipe + clean-stack GLB + license manifest,
+   restricted publisher parts stripped at export, original rebuilt
+   locally on import.
+6. **3D/video video chatting — Design.** Type or talk; character
+   video-chats back (ASR → chat mind → her voice → real-time
+   portrait/3D animation, streaming, barge-in, SFW-governed,
+   per-minute cost transparency). Rented 4090-class phase;
+   model-agnostic call layer, engine licenses checked.
+
+Full plain-English version with inputs/outputs per stage:
+FEATURES.md, "The companion pipeline".

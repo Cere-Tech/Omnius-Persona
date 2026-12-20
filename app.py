@@ -41,13 +41,15 @@ CHATS_FILE = DATA / "chats.json"
 KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.5"
+VERSION = "0.20.6"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
 # Single-user for now; do not add accounts until that feature is chosen.
 UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat",
-               "static/index.html",
+               "static/index.html", "static/favicon.ico", "static/favicon-16.png",
+               "static/favicon-32.png", "static/apple-touch-icon.png",
+               "static/icon-192.png", "static/icon-512.png",
                "examples/maia/maia-cafe.webp", "examples/maia/maia-forest.webp",
                "examples/maia/maia-library.webp", "examples/maia/maia-city-rain.webp",
                "examples/maia/maia-notes.md", "examples/maia/maia.character.zip"}
@@ -172,6 +174,42 @@ BLOCKED_SFW = [
     "nude", "naked", "nudity", "topless", "bottomless", "explicit",
     "erotic", "lingerie", "bikini", "underwear", "cleavage",
 ]
+
+# Adult/anatomy/scene terms that must never survive into a forced-SFW
+# prompt (reference sets). Root cause of the first real set coming out
+# explicit: character_description() copied EVERY preset prompt --
+# cupSize, cockSize, bootySize -- plus free-text spec values into each
+# shot, and force_sfw only appended modest terms without stripping.
+ADULT_PROMPT_TERMS = [
+    "penis", "cock", "vagina", "pussy", "genital", "genitalia",
+    "bust", "breast", "breasts", "boob", "boobs", "nipple", "nipples",
+    "buttocks", "booty", "cleavage", "nude", "naked", "nudity",
+    "topless", "bottomless", "lingerie", "bikini", "underwear",
+    "erotic", "sexy", "seductive", "explicit", "pornographic",
+    "crop top", "sports bra", "short shorts", "miniskirt",
+    "sheer", "see-through", "transparent clothing",
+]
+SCENE_PROMPT_TERMS = [
+    "forest", "outdoor", "outdoors", "track", "beach", "cafe",
+    "street", "garden", "park", "bedroom", "bed", "shower",
+    "collage", "grid", "split screen", "contact sheet",
+    "multiple people", "couple", "crowd",
+]
+
+def sanitize_sfw_prompt(text, drop_scene=False):
+    """Remove comma-phrases containing adult (and optionally scene)
+    terms, incl. weighted tags like (large_bust:1.3)."""
+    terms = ADULT_PROMPT_TERMS + (SCENE_PROMPT_TERMS if drop_scene else [])
+    out = []
+    for phrase in str(text or "").split(","):
+        ph = phrase.strip()
+        if not ph:
+            continue
+        low = " " + re.sub(r"[^a-z0-9]+", " ", ph.lower()) + " "
+        if any(f" {t} " in low or f" {t}s " in low for t in terms):
+            continue
+        out.append(ph)
+    return ", ".join(out)
 
 state = {"mode": "adult"}  # adult-focused prototype; hotkey switches to SFW
 progress_state = {"active": False, "prompt_id": None, "value": 0, "max": 0,
@@ -2080,6 +2118,8 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     # force_sfw: reference sets are always SFW (they feed public-facing
     # 3D fitting), whatever mode the studio is in.
     mode = "sfw" if force_sfw else state["mode"]
+    if force_sfw:
+        prompt = sanitize_sfw_prompt(prompt, drop_scene=True)
     quality_name, quality_cfg = quality_preset(quality)
     # Anatomy guardrails on every generation (extra limbs are never the
     # intent). Hands-covering-face is only in the detailed-photos toggle
@@ -2099,7 +2139,8 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
             ", fully clothed in a modest everyday outfit, "
             "family-friendly, wholesome portrait")
         negative = (negative + ", nude, naked, lingerie, bikini, "
-                    "revealing clothing, cleavage").strip(", ")
+                    "revealing clothing, cleavage, exposed midriff, "
+                    "crop top, sports bra, short shorts").strip(", ")
 
     reference_name = None
     blend = None
@@ -3123,60 +3164,127 @@ def stop_continuous():
 # data/reference_sets/<char>/<set>/ with a manifest + zip download
 # ready for Humanoit References import.
 REFERENCE_SETS = DATA / "reference_sets"
-REFSET_COMMON = ("plain neutral light-grey studio background, even soft "
-                 "diffused lighting, no shadows on background, fitted "
-                 "plain grey athletic clothing, fully clothed, bare "
+# Reference sets are fitting inputs, not everyday generations, so their
+# cleanest-image recipe is fixed rather than user-selectable: 75% keeps
+# identity in the quality sweet spot without over-anchoring, and Max
+# gives the strongest sampling/detail pass. The server enforces both
+# values even if a client sends different ones.
+REFSET_IDENTITY_STRENGTH = 0.75
+REFSET_QUALITY = "max"
+# Audit note (v0.20.6): _force_sfw does reach generate() and forces
+# SFW mode + rating even in adult mode -- no code leak. The first real
+# set still came out too revealing because "fitted athletic clothing"
+# on an adult-biased checkpoint reads as sports bra + shorts, and the
+# SFW negative was thin. The outfit is now spelled out garment by
+# garment with full coverage, and the negative names every revealing
+# variant explicitly.
+REFSET_COMMON = ("(solo:1.3), (one person only:1.3), single person "
+                 "alone, (plain seamless light-grey studio "
+                 "background:1.3), indoor photo studio, even soft "
+                 "diffused lighting, no shadows on background, wearing "
+                 "a modest opaque plain grey high-neck long-sleeve "
+                 "fitted top covering shoulders, arms and torso "
+                 "completely, and plain grey full-length leggings "
+                 "covering hips and legs completely down to the "
+                 "ankles, fully clothed with full coverage, bare "
                  "feet, neutral relaxed expression, photorealistic, "
                  "sharp focus, full subject in frame with margin")
 REFSET_NEGATIVE = ("busy background, props, furniture, dramatic "
                    "lighting, harsh shadows, smiling, laughing, "
                    "tilted head, cropped feet, cropped head, "
-                   "wide-angle distortion, fisheye")
+                   "wide-angle distortion, fisheye, nude, naked, "
+                   "topless, lingerie, bikini, swimsuit, underwear, "
+                   "sports bra, crop top, tank top, sleeveless, "
+                   "strapless, low-cut top, cleavage, exposed "
+                   "midriff, bare stomach, bare shoulders, short "
+                   "shorts, shorts, miniskirt, skirt, dress, sheer "
+                   "fabric, transparent clothing, see-through, "
+                   "revealing clothing, sexy, erotic, seductive pose, "
+                   "second person, extra person, another man, another "
+                   "woman, couple, crowd, group photo, collage, grid, "
+                   "split screen, multiple panels, contact sheet, "
+                   "diptych, triptych, outdoor, outdoors, forest, "
+                   "trees, nature, scenery, running track, street, "
+                   "cafe, bedroom, close-up crop, cropped body, "
+                   "head cut off, feet cut off, eyes closed")
 DEFAULT_REFERENCE_SHOTS = [
     {"id": "front-full", "label": "Front full-body",
      "format": "portrait",
-     "prompt": "full-body front view facing camera directly, standing "
-               "straight in A-pose, arms slightly away from body, "
-               "legs straight, head level, looking at camera"},
+     "prompt": "(full body head to feet in frame:1.3), entire body "
+               "visible with headroom and floor margin, camera far "
+               "enough to show whole figure, full-body front view "
+               "facing camera directly, standing straight in A-pose, "
+               "arms slightly away from body, legs straight, head "
+               "level, eyes open looking directly at camera"},
     {"id": "side-full", "label": "Side profile full-body",
      "format": "portrait",
-     "prompt": "full-body exact side profile view facing left, "
-               "standing straight, arms relaxed at sides, head level, "
-               "looking straight ahead"},
+     "prompt": "(full body head to feet in frame:1.3), entire body "
+               "visible with headroom and floor margin, camera far "
+               "enough to show whole figure, full-body exact side "
+               "profile view facing left, standing straight, arms "
+               "relaxed at sides, head level, eyes open looking "
+               "straight ahead"},
     {"id": "back-full", "label": "Back full-body",
      "format": "portrait",
-     "prompt": "full-body back view facing directly away from "
-               "camera, standing straight in A-pose, arms slightly "
-               "away from body, head level"},
+     "prompt": "(full body head to feet in frame:1.3), entire body "
+               "visible with headroom and floor margin, camera far "
+               "enough to show whole figure, full-body back view "
+               "facing directly away from camera, standing straight "
+               "in A-pose, arms slightly away from body, head level"},
     {"id": "face-front", "label": "Face front close-up",
      "format": "square",
      "prompt": "head and shoulders close-up facing camera directly, "
-               "head level and straight, neutral expression, hair "
-               "pulled back from face, ears visible"},
+               "head level and straight, neutral expression, eyes "
+               "open looking directly at camera, hair pulled back "
+               "from face, ears visible"},
     {"id": "face-side", "label": "Face side profile",
      "format": "square",
      "prompt": "head and shoulders exact side profile facing left, "
-               "head level, neutral expression, hair pulled back "
-               "from face, ear visible"},
+               "head level, neutral expression, eyes open looking "
+               "straight ahead, hair pulled back from face, "
+               "ear visible"},
 ]
-refset_state = {"running": False, "character_id": None, "set_id": None,
+refset_state = {"running": False, "character_id": None,
+                "character_name": None, "set_id": None,
                 "total": 0, "done": 0, "current": None, "shots": [],
                 "error": None, "cancel_requested": False,
+                "identity_strength": REFSET_IDENTITY_STRENGTH,
+                "quality": REFSET_QUALITY,
                 "started_at": None}
 refset_lock = threading.Lock()
+
+# Only identity presets may enter a reference-set prompt. Anatomy
+# presets (cupSize/cockSize/bootySize) and unknown presets are
+# excluded by allowlist, and free-text spec is limited to face keys
+# and sanitized -- adult/scene phrases never survive construction.
+REFSET_PRESET_KEYS = ("gender", "skinTone", "ethnicity", "hairStyle",
+                      "hairColor", "eyeColor", "bodyType")
+REFSET_SPEC_KEYS = ("faceShape", "eyes", "nose", "lips", "trait")
 
 def character_description(char):
     parts = []
     age = char.get("age")
     if age:
         parts.append(f"fictional adult, age {age}")
-    for v in (char.get("presets") or {}).values():
+    presets = char.get("presets") or {}
+    for key in REFSET_PRESET_KEYS:
+        v = presets.get(key)
         if isinstance(v, dict) and v.get("prompt"):
             parts.append(str(v["prompt"]))
-    for v in (char.get("spec") or {}).values():
+    spec = char.get("spec") or {}
+    for key in REFSET_SPEC_KEYS:
+        v = spec.get(key)
         if isinstance(v, str) and v.strip():
             parts.append(v.strip())
-    return ", ".join(parts)
+    return sanitize_sfw_prompt(", ".join(parts), drop_scene=True)
+
+def build_refset_prompt(char, shot):
+    """Full forced-SFW prompt for one reference shot (unit-tested:
+    no adult terms survive, solo/studio/framing always present)."""
+    shot_prompt = sanitize_sfw_prompt(shot.get("prompt") or "",
+                                      drop_scene=True)
+    return ", ".join(x for x in [character_description(char),
+                                 shot_prompt, REFSET_COMMON] if x)
 
 def _refset_manifest(d):
     mf = d / "manifest.json"
@@ -3229,15 +3337,19 @@ def reference_set_image(char_id, set_id, fname):
         raise LookupError("reference set image not found")
     return f.read_bytes()
 
-def _refset_loop(char, shots, strength, quality):
+def _refset_loop(char, shots, strength=None, quality=None):
+    # Deliberately ignore caller-supplied values: reference sets always
+    # use the locked cleanest-image recipe.
+    strength = REFSET_IDENTITY_STRENGTH
+    quality = REFSET_QUALITY
     set_id = refset_state["set_id"]
     out_dir = REFERENCE_SETS / char["id"] / set_id
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest = {"set_id": set_id, "character_id": char["id"],
                 "character_name": char.get("name"),
                 "created_at": int(time.time()), "rating": "sfw",
+                "identity_strength": strength, "quality": quality,
                 "shots": []}
-    desc = character_description(char)
     ref_id = char.get("reference_id") or char.get("default_portrait_id")
     try:
         for i, shot in enumerate(shots):
@@ -3246,8 +3358,7 @@ def _refset_loop(char, shots, strength, quality):
                     break
                 refset_state["current"] = shot["label"]
                 refset_state["shots"][i]["status"] = "generating"
-            prompt = ", ".join(x for x in
-                               [desc, shot["prompt"], REFSET_COMMON] if x)
+            prompt = build_refset_prompt(char, shot)
             body = {"prompt": prompt, "negative": REFSET_NEGATIVE,
                     "character": {"id": char["id"],
                                   "name": char.get("name")},
@@ -3280,14 +3391,25 @@ def _refset_loop(char, shots, strength, quality):
                 refset_state["done"] += 1
                 refset_state["shots"][i]["status"] = "done"
                 refset_state["shots"][i]["file"] = fname
+                refset_state["shots"][i]["image_url"] = (
+                    "/api/sculpt/reference-set/image?character_id="
+                    + urllib.parse.quote(char["id"])
+                    + "&set_id=" + urllib.parse.quote(set_id)
+                    + "&file=" + urllib.parse.quote(fname))
     except Exception as e:
         with refset_lock:
             refset_state["error"] = str(e)
             for sh in refset_state["shots"]:
                 if sh["status"] == "generating":
-                    sh["status"] = "error"
+                    sh["status"] = "failed"
+                elif sh["status"] == "queued":
+                    sh["status"] = "cancelled"
     finally:
         with refset_lock:
+            if refset_state["cancel_requested"]:
+                for sh in refset_state["shots"]:
+                    if sh["status"] in ("queued", "generating"):
+                        sh["status"] = "cancelled"
             refset_state["running"] = False
             refset_state["current"] = None
             refset_state["cancel_requested"] = False
@@ -3324,12 +3446,9 @@ def start_reference_set(body):
                       "format": fmt})
     if not shots:
         raise ValueError("Enable at least one shot with instructions.")
-    try:
-        strength = max(0.0, min(1.5, float(
-            body.get("identity_strength", 0.8))))
-    except Exception:
-        strength = 0.8
-    quality = quality_preset(body.get("quality"))[0]
+    # Locked server-side regardless of any client-sent selectors/values.
+    strength = REFSET_IDENTITY_STRENGTH
+    quality = REFSET_QUALITY
     with refset_lock:
         if refset_state["running"]:
             raise RuntimeError("A reference set is already generating. "
@@ -3339,11 +3458,13 @@ def start_reference_set(body):
                                "stop it before queueing a reference set.")
         set_id = time.strftime("%Y%m%d-%H%M%S")
         refset_state.update({
-            "running": True, "character_id": char_id, "set_id": set_id,
+            "running": True, "character_id": char_id,
+            "character_name": char.get("name"), "set_id": set_id,
             "total": len(shots), "done": 0, "current": None,
             "shots": [{"id": s["id"], "label": s["label"],
                        "status": "queued"} for s in shots],
             "error": None, "cancel_requested": False,
+            "identity_strength": strength, "quality": quality,
             "started_at": int(time.time())})
     threading.Thread(target=_refset_loop,
                      args=(char, shots, strength, quality),
@@ -3717,6 +3838,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        if path in ("/favicon.ico", "/favicon-16.png", "/favicon-32.png",
+                    "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"):
+            icon = STATIC / path.lstrip("/")
+            if icon.exists():
+                ctype = "image/x-icon" if path.endswith(".ico") else "image/png"
+                data = icon.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
         if path in ("/", "/index.html"):
             data = (STATIC / "index.html").read_bytes()
             self.send_response(200)

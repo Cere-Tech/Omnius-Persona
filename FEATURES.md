@@ -18,7 +18,7 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.5**
+> **Version described: 0.20.6**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -54,7 +54,10 @@ every model.
 
 ## The screen at a glance
 
-Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
+The header shows the Persona logo (half human face, half gold
+wireframe mask on navy — chosen by Chris 2026-12-20 for readability
+at tiny tab sizes) left of the name; the same mark is the browser
+favicon. Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
 **Sculpt**, **Edit**, **Upload**, and **Admin**. Controls live on the left; the big area on
 the right shows whatever that tab works with (character cards, the
 image gallery, or account results). The header always shows the engine
@@ -537,9 +540,9 @@ you're building a tool that loads characters, Maia is your test file.
 
 ## What is *not* here yet (honest list)
 
-- **No chat, voice, or video.** Character personality/backstory/
-  knowledge are stored and ready; conversation is the next big layer,
-  then voice, then video (video needs the remote engine).
+- **No voice or video yet.** Text chat is built (see Chat tab and
+  Stage 3 of the companion pipeline); voice style generation is
+  future, and video presence is designed for the rented-GPU phase.
 - **No accounts or website.** Owner search and the account view are
   plumbing for it; today it's a single-user studio on your machine.
   A public version additionally needs age assurance, moderation, and
@@ -573,8 +576,121 @@ them (SFW assets only in public; your copy is yours once imported),
 with reviewed publishing, attestation, and report/quarantine/
 revocation. Design only for now; see the design overview in the repo.
 
----
+## The companion pipeline — from first image to video call (roadmap)
 
+This is the whole journey Persona is being built for, in order. You do
+not have to do every stage, and you can stop at any stage with a
+character who is already yours. Each stage adds one layer to the same
+portable character package, so nothing is thrown away as she grows:
+face first, then voice, then personality, then body, then presence.
+Statuses are honest as of v0.20.6: **Built** means it works in the app
+today, **Design** means it is specified but not built, **Future** means
+the direction is chosen and the pieces are being evaluated.
+
+### Stage 1 — Generate an image you like — **Built**
+
+- **Where:** Characters (create/load her) and Generate.
+- **You do:** reroll the face identity spec until a face feels distinct,
+  lock it, generate candidates, refine/detail/upscale the keepers, and
+  set the best frontal image as her portrait/reference.
+- **Inputs:** your description, presets, and taste. **Outputs:** a
+  character record (fictional adult, 21+), a locked identity, and a
+  portrait/reference image that later stages lock onto.
+- **Package gains:** manifest, identity spec, portrait/reference.
+
+### Stage 2 — Generate a voice style you like — **Future**
+
+- **Where:** planned voice section on the character (design only today;
+  no voice controls in the app yet).
+- **You will do:** audition generated voice styles for her — age feel,
+  warmth, accent, pace, energy — pick or blend one, and save a short
+  reference clip plus its settings. Voice cloning/design candidates
+  (Chatterbox/Kokoro/Qwen3-TTS class) are evaluated for license and
+  local/remote fit before anything ships; her voice is her own
+  fictional voice, never a real person's.
+- **Inputs:** character description and your ear. **Outputs:** a voice
+  reference clip and voice settings she speaks with everywhere.
+- **Package gains:** voice reference + settings (presence layer).
+
+### Stage 3 — Flesh out her personality by chatting — **Built**
+
+- **Where:** Characters (personality, backstory, likes/dislikes,
+  knowledge files) and Chat (Continue Chat / Start New Chat on her
+  card; many conversations per character).
+- **You do:** seed who she is, then talk with her. Chatting is where a
+  description becomes a person: notice what rings true, adjust her
+  personality/backstory/knowledge, and let conversations accumulate.
+  Bring your own chat model (Ollama/LM Studio/any OpenAI-compatible
+  endpoint, set in Admin); until one is configured, replies are a
+  clearly labeled demo echo. Memory today is transcripts plus a
+  rolling-summary field; model-written summaries and deeper memory
+  layers are planned, and chat export inside bundles arrives with
+  package v2.
+- **Inputs:** personality seed, knowledge files, conversation.
+  **Outputs:** a tested, edited personality and saved transcripts.
+- **Package gains:** personality/backstory/likes/dislikes and
+  knowledge today; memory/transcripts with package v2.
+
+### Stage 4 — Sculpt reference set — **Built**
+
+- **Where:** Sculpt tab, "Reference set for Humanoit fitting".
+- **You do:** pick her, run the queued shots (front full-body A-pose,
+  side profile, back, face front, face profile — editable
+  instructions, progress, cancel), keep the set that stays her from
+  every angle, and download the labeled zip. Always SFW, identity-
+  locked to her portrait with face-crop, neutral background and even
+  light, because these images are fitting inputs, not art.
+- **Inputs:** her portrait/reference and identity spec. **Outputs:** a
+  labeled reference set (gallery cards under your characters in
+  Sculpt; click a set for its gallery, Exit to return).
+- **Package gains:** reference set + manifest (planned bundle home:
+  package v2 `model/references/`).
+
+### Stage 5 — Humanoit rigged model — **Built (manual) + Design (recipe)**
+
+- **Where:** Humanoit (humanoit.dev, linked from Sculpt) for the
+  sculpt; Sculpt tab for GLB import and the built-in 3D viewer.
+- **You do:** load the reference zip into Humanoit References →
+  Photos, Auto Align body and face, hand-sculpt the likeness the
+  sliders miss, groom hair, dress her, then export a rigged GLB
+  (and keep the body/face state files). Import the GLB back into
+  Sculpt to view her in 3D inside Persona.
+- **Inputs:** Stage 4 reference set. **Outputs:** a rigged 3D model
+  stored per character, plus the recipe ingredients (control values,
+  measurements, hair/garment data, textures).
+- **Package gains:** today the GLB lives with Persona under
+  `data/models/<character>/`; package v2 (design) carries the recipe
+  plus a clean-stack GLB and license manifest, stripping restricted
+  publisher parts at export so the shared bundle stays freely
+  tradeable and rebuilds the original locally on import (see Sculpt
+  tab section for the full why).
+
+### Stage 6 — 3D/video presence: video chatting — **Design**
+
+- **Where:** planned call modes growing out of Chat (text → voice →
+  video), same character and memory at every level.
+- **You will do:** type or talk; she video-chats back face-to-face —
+  speech recognition, her chat mind, her Stage 2 voice, and real-time
+  portrait/3D animation lip-synced to the audio, streaming with
+  under ~1 second to first response and barge-in interruptibility
+  like a real call. The SFW switch governs the whole call
+  server-side, and per-minute cost is shown transparently.
+- **Inputs:** everything above — portrait, voice, personality,
+  memory, 3D model/recipe. **Outputs:** presence: a companion you
+  can see, hear, talk with, and walk around in 3D.
+- **Package gains:** nothing new to invent — this stage *uses* the
+  package. Real-time avatar engines today need Linux and a
+  4090-class GPU, so video belongs to the rented-GPU phase; engine
+  licenses are checked (some are private-use only) and the call
+  layer stays model-agnostic so engines swap underneath.
+
+**The package, stage by stage:** manifest + identity + portrait
+(1) → + voice (2) → + personality/knowledge/memory (3) →
++ reference set (4) → + 3D recipe/clean model + license manifest
+(5) → presence on any machine that can run the call layer (6).
+You put in the work at each stage; you keep the work at every stage.
+
+---
 
 ## Chat tab — talk with your characters
 
@@ -644,17 +760,33 @@ has lying around, least of all a true side view. The Sculpt tab now
 queues exactly those shots: a batch queue where each shot carries its
 own editable instructions (untick or rewrite any), generated one at a
 time with progress and cancel. Every shot shares the fitting recipe —
-neutral background, even light, fitted plain clothing, neutral
+neutral studio background, even light, modest full-coverage
+fitted clothing (high-neck long-sleeve top, full-length leggings),
+neutral
 expression — and is identity-locked to the character's
 portrait/reference with face-crop, so she stays herself from every
-angle. **Always SFW**, enforced server-side whatever mode the studio
+angle. Identity strength is **locked at 75%** and quality at
+**Max** for every shot — no selectors — because these are fitting
+inputs and should use the cleanest recipe automatically; the server
+enforces both values even if a client sends different ones.
+**Always SFW**, enforced server-side whatever mode the studio
 is in, because reference sets feed shareable 3D work; an
 adult-flagged identity reference is refused with a plain message.
 Results are labeled in the gallery and saved as a set under
 `data/reference_sets/<character>/` with a manifest; **Download zip
 for Humanoit** bundles the labeled images for References import.
-On the right of Sculpt, character cards sit on top and **all
-reference sets across characters** appear underneath as cards
+Character description entering a reference prompt is allowlisted
+(identity presets + face spec only): anatomy presets such as cup /
+cock / booty size and any adult or scene phrases in free text are
+stripped at construction, and every shot is weighted solo / one
+person only / plain seamless studio background / full body head to
+feet, with negatives against a second person, collage/grid, outdoor
+scenery, and revealing clothing. On the right of Sculpt, character
+cards sit on top and **all reference sets across characters** appear
+underneath as cards; below those, starting a set shows one blank
+shot card per image that fills in as each shot completes, with
+queued / generating / done / failed status in the blank slots (the
+left side keeps only a one-line progress summary).
 (thumbnail, character, date, image count, shot labels, newest
 first). Clicking a set card opens a gallery of just that set's
 images on the right, with **Download zip for Humanoit** and an
@@ -725,6 +857,53 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.6 — 2026-12-20
+- **What/how:** Persona logo/favicon: candidate 3 (mask half human
+  face, half gold wireframe on navy) as favicon (16/32 PNG, ICO,
+  Apple touch 180, 192/512 PNG) and as a larger header logo left
+  of "Omnius Persona" (SFW mode still discreetly reads "Persona").
+  Icon files live in `static/` and are in the updater allowlist;
+  the page also embeds the mark as a data URI so it appears even
+  when updating from an older version whose updater would skip
+  new files.
+- **Why:** Chris keeps 20-50 tabs open; at 16px this mark is the
+  easiest to pick out. He asked for it larger in the header too.
+- **What/how (docs, same version):** companion pipeline roadmap
+  added to this document's body, the README, and the design docs:
+  1 generate an image you like (Built), 2 generate a voice style
+  (Future), 3 flesh out personality by chatting (Built),
+  4 Sculpt reference set (Built), 5 Humanoit rigged model
+  (Built manual + recipe Design), 6 3D/video video chatting
+  (Design) — with where it lives in the app, inputs/outputs, and
+  how the portable package grows at each stage.
+- **Why:** Chris asked for the whole process documented end to
+  end, so the path from first image to video call is visible in
+  one place with honest status per stage.
+- **What/how (reference-set fix, same version):** first real set
+  came out explicit with an extra person, outdoor backgrounds,
+  crops, and a collage. Audit: `force_sfw` did reach `generate()`
+  (SFW mode/rating forced), but `character_description()` copied
+  every preset prompt — cupSize, cockSize, bootySize — plus all
+  free-text spec into each shot, and nothing stripped them.
+  Description is now allowlisted + sanitized, shot prompts are
+  sanitized, outfit is spelled out full-coverage, solo/studio/
+  head-to-feet framing is weighted, negatives cover second person,
+  collage/grid, outdoor scenery, revealing clothing. Sculpt right
+  side gains visual shot cards under character + bundle cards;
+  left status list replaced by a summary line.
+- **Why:** Chris's first-set feedback: forced SFW must actually
+  force, and humans read visual cards better than a text list.
+- **What/how (reference-set recipe lock, same version):** Sculpt
+  reference sets now lock identity strength to **75%** and quality
+  to **Max**. The strength/quality selectors are removed and
+  replaced with an explanation note; the server ignores any
+  client-sent strength/quality values and records the locked recipe
+  in the set state and manifest.
+- **Why:** Chris asked for the cleanest possible fitting images:
+  75% stays in the identity quality sweet spot, and Max gives the
+  strongest sampling/detail pass for inputs the 3D model is fitted
+  from.
 
 ### v0.20.5 — 2026-12-20
 - **What/how:** Sculpt tab reference-set generator: queued batch
