@@ -798,3 +798,31 @@ allow it. Full explanation: FEATURES.md, Sculpt section.
 Home: **studio.omni.us.org** → github.com/Cere-Tech/Omnius-Studio.
 Install: Admin → Update → `omnius-studio-v0.20.2.zip` → Update UI →
 badge **v0.20.2**, Sculpt tab between Generate and Edit.
+
+## v0.20.3 — Chat tab + update popup + Admin reorder (2026-12-20)
+
+Installing an update (GitHub Download & install or manual zip) now shows a
+popup: downloading/verifying/installing progress, then "Updated to vX.Y.Z",
+then the UI refreshes itself (dashboard restart + reload) so the new version
+loads. After reload a confirmation toast names the running badge version.
+Failures show a plain-reason popup. Why: previously there was no visible
+feedback that an update had applied.
+
+Admin left order: user search, Check for updates / Download, manual Update,
+Update UI / restart dashboard, Local/Remote engine + Launch/Stop/Restart,
+GitHub repository, Keeper folder, then Costs (balance + usage) last.
+
+New **Chat** tab between Characters and Generate, with **Continue Chat**
+and **Start New Chat** buttons on every character card (above Load
+character). Multiple conversations per character — switch, rename,
+delete — saved in `data/chats.json` and preserved across updates
+(bundle export arrives with package v2). Configure any
+OpenAI-compatible chat endpoint in the Chat tab (Ollama
+`http://127.0.0.1:11434/v1`, LM Studio `http://127.0.0.1:1234/v1`, or
+remote; API key stored in `config.json`, never shown or logged). Until
+configured, replies are a clearly labeled demo echo. Personality,
+backstory, likes/dislikes, and knowledge-file chunks shape replies;
+SFW mode governs chat server-side; characters are fictional adults,
+21+. Text chat is step one toward voice and video presence.
+Install proof: badge **v0.20.3**, Chat tab between Characters and
+Generate, Continue/Start New Chat on character cards.

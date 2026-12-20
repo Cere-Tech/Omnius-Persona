@@ -75,3 +75,22 @@ See [../VISION.md](../VISION.md) for the full statement. In short:
 - **Give back:** if broadly adopted, invest in our own hardware good
   enough to train our own models from scratch and release them open
   source, like Lustify, so the whole community shares the benefits.
+
+## Video-first chat (future phase, design only)
+
+Chat is envisioned as a **video call**, not a texting thread: the user
+types or talks, the character answers face-to-face. Pipeline: local
+speech recognition (Whisper-class) -> chat model grounded in the
+character's personality, knowledge, and memory -> streaming TTS in the
+character's own fictional voice -> real-time portrait animation
+(LocAvatar-class) lip-synced to the audio. Streaming end to end with
+under ~1s to first response, and barge-in interruptibility like a real
+call. Modes escalate by presence — video, voice, text — same character
+and memory, with per-minute cost shown transparently in every mode.
+The SFW switch governs the whole call server-side (prompt, voice,
+avatar, memory separation). Real-time avatar engines currently need
+Linux + a 4090-class GPU, so video presence belongs to the rented-GPU
+phase; some engines' model licenses are private-use only, so the call
+layer stays model-agnostic with clean-license alternatives evaluated
+before anything ships. The character package carries every sense:
+portrait, voice, personality, knowledge, memory, and 3D model/recipe.

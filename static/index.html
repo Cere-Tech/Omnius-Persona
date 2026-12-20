@@ -85,6 +85,17 @@
   .detailBox{background:#12141a;border:1px solid var(--line);border-radius:10px;padding:12px}
   .recentThumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
   .recentThumbs img{width:100%;height:140px;object-fit:cover;border-radius:8px}
+  #updateToast{position:fixed;right:18px;bottom:18px;z-index:80;max-width:min(420px,calc(100vw - 36px));background:#232838;border:1px solid var(--acc);border-radius:12px;padding:14px 16px;box-shadow:0 10px 32px rgba(0,0,0,.45);display:none;font-size:14px;line-height:1.5}
+  #updateToast.show{display:block} #updateToast.success{border-color:var(--sfw)} #updateToast.error{border-color:#c0504d}
+  #updateToast b{display:block;margin-bottom:3px}
+  .chatMsgs{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto;background:#12141a;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
+  .chatMsg{max-width:88%;padding:9px 11px;border-radius:12px;line-height:1.5;font-size:14px;white-space:pre-wrap;word-break:break-word}
+  .chatMsg.user{align-self:flex-end;background:var(--acc);color:#fff}
+  .chatMsg.assistant{align-self:flex-start;background:#232838}
+  .chatMsg .who{display:block;font-size:11px;opacity:.75;margin-bottom:3px;font-weight:700}
+  .chatConvList{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .chatConvList button{text-align:left}
+  .chatConvList button.active{outline:2px solid var(--acc)}
 </style>
 </head>
 <body>
@@ -94,6 +105,7 @@
 </header>
 <nav class="topNav" aria-label="Studio sections">
   <button id="nav-characters" onclick="setSection('characters')">Characters</button>
+  <button id="nav-chat" onclick="setSection('chat')">Chat</button>
   <button id="nav-generate" onclick="setSection('generate')">Generate</button>
   <button id="nav-sculpt" onclick="setSection('sculpt')">Sculpt</button>
   <button id="nav-edit" onclick="setSection('edit')">Edit</button>
@@ -102,6 +114,7 @@
 </nav>
 <div id="statusBar"><div id="status" class="mut">Loading studio…</div>
 <div id="versionBanner" style="display:none;margin-top:8px;background:#4a2c2c;border:1px solid #c0504d;border-radius:9px;padding:10px 12px;font-size:14px;line-height:1.5"></div></div>
+<div id="updateToast" role="status" aria-live="polite"></div>
 <main>
   <section class="card">
     <div class="section" id="section-characters">
@@ -145,6 +158,38 @@
         <input type="file" id="charImportFile" accept=".zip,application/zip" hidden>
       </div>
     <p class="mut">Upload a portable .character.zip bundle (details, portrait, reference, knowledge files) as a NEW character — it never overwrites an existing one. Export is on each character card on the right. The dashed “Upload character” card on the right does the same thing.</p>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+    <div class="section" id="section-chat">
+      <h2>Chat</h2>
+      <p class="mut">Talk with a character. Her personality, backstory, likes/dislikes, and knowledge files shape the replies. Conversations are saved on this computer (<code>data/chats.json</code>) and survive updates; exporting chats inside character bundles arrives with package v2. Characters are fictional adults, 21+. SFW mode keeps chat safe-for-work server-side and hides adult-mode conversations.</p>
+      <label>Character</label>
+      <select id="chatCharacter"></select>
+      <label>Conversations</label>
+      <div class="row">
+        <button id="chatNewBtn">Start New Chat</button>
+        <button class="secondary" id="chatRenameBtn">Rename</button>
+        <button class="secondary" id="chatDeleteBtn">Delete</button>
+      </div>
+      <div class="chatConvList" id="chatConvList"></div>
+      <div class="chatMsgs" id="chatMsgs"><p class="mut">Pick a character, then Continue Chat or Start New Chat.</p></div>
+      <p class="mut" id="chatTyping" style="display:none"></p>
+      <label>Message</label>
+      <textarea id="chatInput" style="min-height:64px" placeholder="Type a message… (Enter sends, Shift+Enter for a new line)"></textarea>
+      <button id="chatSendBtn" style="width:100%;margin-top:8px;padding:13px;font-size:15px">Send</button>
+      <h3>Chat model settings</h3>
+      <p class="mut" id="chatSetupNote">No chat model configured yet — replies are a clearly labeled demo echo. Point the studio at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.</p>
+      <label>Base URL</label>
+      <input id="chatBaseUrl" placeholder="http://127.0.0.1:11434/v1">
+      <label>Model</label>
+      <input id="chatModel" placeholder="model name, e.g. llama3.1">
+      <label>API key (only if your endpoint needs one; stored in config.json, never shown again)</label>
+      <input id="chatApiKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key">
+      <div class="row" style="margin-top:8px">
+        <button class="secondary" id="chatSettingsSave">Save chat settings</button>
+        <button class="secondary" id="chatKeyClear">Clear saved API key</button>
+      </div>
+      <p class="mut" id="chatSettingsStatus"></p>
       <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
     </div>
     <div class="section" id="section-generate">
@@ -344,7 +389,22 @@
     <div class="section" id="section-admin">
       <div id="searchSlot-admin"></div>
       <h2>Admin</h2>
-      <p class="mut">User lookup at the top — results and account details open on the right. Engine controls first, then Update UI and the Update button, with GitHub updates, balance/usage, and keeper controls below.</p>
+      <p class="mut">User lookup at the top — results and account details open on the right. Order: check/download updates, manual Update, Update UI, engine controls, GitHub repository, keeper folder, then costs.</p>
+      <label>Check for updates</label>
+      <div class="row" style="margin-top:6px">
+        <button class="secondary" id="updateCheckBtn">Check for updates</button>
+        <button id="updateInstallBtn" style="display:none">Download &amp; install update</button>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
+      <div class="spec" id="updateStatus">Not checked yet this session.</div>
+      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. A popup shows progress, confirms the new version, and refreshes the UI for you. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle.</p>
+      <label>Prototype update</label>
+      <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
+      <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
+      <p class="mut">Pick an update zip here; gallery, characters, knowledge files, config, and PIN are preserved. A popup confirms the install and refreshes the UI automatically; the version badge then shows the new version.</p>
+      <label>Update UI / restart dashboard</label>
+      <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
+      <p class="mut">Installing an update now does this automatically after its success popup. Use this button any time you want to restart manually: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
     <label>Image engine (ComfyUI)</label>
     <div class="row" style="margin-bottom:8px">
       <button class="secondary" id="engineModeLocal">Local (this laptop)</button>
@@ -370,25 +430,17 @@
       <button class="secondary" id="engineStop">Stop engine</button>
       <button class="secondary" id="engineRestart">Restart engine</button>
     </div>
-    <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> lives right below these engine controls, directly above the Update button.</p>
+    <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> is above these engine controls.</p>
     <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
-      <label>Update UI / restart dashboard</label>
-      <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
-      <p class="mut">Use this right after installing an update: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
-      <label>Prototype update</label>
-      <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
-      <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
-      <p class="mut">Pick an update zip here; gallery, characters, knowledge files, config, and PIN are preserved. Then press Update UI / restart dashboard right above and check the version badge.</p>
-      <label>GitHub updates</label>
+      <label>GitHub repository</label>
       <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/omnius-studio" autocomplete="off" spellcheck="false" style="flex:1">
       <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
-      <div class="row" style="margin-top:6px">
-        <button class="secondary" id="updateCheckBtn">Check for updates</button>
-        <button id="updateInstallBtn" style="display:none">Download &amp; install update</button>
-      </div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
-      <div class="spec" id="updateStatus">Not checked yet this session.</div>
-      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle, then ask you to restart the dashboard.</p>
+      <p class="mut">Where Check for updates looks for releases. Default is the official Omnius Studio repository.</p>
+      <label>Keeper folder (on this computer)</label>
+      <div class="row"><input id="keeperFolder" type="text" placeholder="e.g. C:\Users\You\Documents\CharacterKeepers" autocomplete="off" spellcheck="false" style="flex:1">
+      <button class="secondary" id="keeperSave" style="flex:0 0 auto">Save keeper folder</button></div>
+      <p class="mut">Where keeper images get <b>copied</b> to (originals stay in the gallery, untouched). The folder is created on first use if it doesn't exist. Then tick images in the gallery and press “Copy selected to keeper folder”, or use “Copy to keepers” on a single image. Tip: point it somewhere that gets backed up (Documents, a synced folder, a second drive) so keepers survive this laptop.</p>
+      <p class="mut">SFW switch is in the upper-right corner (Alt+S or backtick also switches). Returning to adult mode requires your PIN (change the default in config.json; never share the new one). SFW mode is enforced by the server: NSFW images, portraits, references, and exports are hidden/refused.</p>
     <label>Remote balance tracker (estimate)</label>
     <div class="row">
       <input id="remoteBalanceInput" type="number" min="0" step="0.01" placeholder="Current balance $, e.g. 25" style="flex:1">
@@ -412,11 +464,6 @@
       <button class="secondary" id="usageLogBtn" style="flex:0 0 auto">Log usage</button>
     </div>
     <p class="mut">Blank rate = use the engine hourly rate above. Image jobs (generate, refine, detail, upscale, edit region, blend, Continuous) bank automatically as Image generation while Remote is on; remote time outside a job banks as Other / idle, so every remote minute is counted once. Video, chat, voice, 3D, and custom work can be logged by hand until those features bank their own time. Past costs keep the rate they were banked at — changing a rate never reprices history.</p>
-      <label>Keeper folder (on this computer)</label>
-      <div class="row"><input id="keeperFolder" type="text" placeholder="e.g. C:\Users\You\Documents\CharacterKeepers" autocomplete="off" spellcheck="false" style="flex:1">
-      <button class="secondary" id="keeperSave" style="flex:0 0 auto">Save keeper folder</button></div>
-      <p class="mut">Where keeper images get <b>copied</b> to (originals stay in the gallery, untouched). The folder is created on first use if it doesn't exist. Then tick images in the gallery and press “Copy selected to keeper folder”, or use “Copy to keepers” on a single image. Tip: point it somewhere that gets backed up (Documents, a synced folder, a second drive) so keepers survive this laptop.</p>
-      <p class="mut">SFW switch is in the upper-right corner (Alt+S or backtick also switches). Returning to adult mode requires your PIN (change the default in config.json; never share the new one). SFW mode is enforced by the server: NSFW images, portraits, references, and exports are hidden/refused.</p>
       <div class="versionFooter">Version <span class="versionFooterText" id="adminVersionBadge">v…</span></div>
     </div>
     <div id="searchParking" style="display:none"></div>
@@ -539,7 +586,7 @@ let remoteBalance = null; // last balance payload from server + fetchedAt, for l
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.2";
+const PAGE_VERSION = "0.20.3";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -548,7 +595,7 @@ let rightOverride = null; // "gallery" | "characters" | null (search browsing)
 function applyRightPanel(){
   let panel = "gallery";
   if(currentSection==="admin") panel = "admin";
-  else if(currentSection==="characters") panel = "characters";
+  else if(currentSection==="characters" || currentSection==="chat") panel = "characters";
   else if(currentSection==="edit" && editMode==="character") panel = "characters";
   if(rightOverride && currentSection!=="admin") panel = rightOverride;
   $("rightCharacters").style.display = panel==="characters" ? "" : "none";
@@ -565,12 +612,13 @@ function placeUserSearch(name){
 function setSection(name){
   currentSection = name;
   rightOverride = null;
-  ["characters","generate","sculpt","edit","upload","admin"].forEach(n=>{
+  ["characters","chat","generate","sculpt","edit","upload","admin"].forEach(n=>{
     $("section-"+n).classList.toggle("active", n===name);
     $("nav-"+n).classList.toggle("active", n===name);
   });
   placeUserSearch(name);
   applyRightPanel();
+  if(name==="chat") refreshChat();
   if(name==="sculpt") refreshSculpt();
   if(name==="upload" && currentTab!=="uploads"){ currentTab="uploads"; currentPage=1; refreshGallery(); }
   if(name==="admin") adminSearch();
@@ -585,6 +633,155 @@ function setEditMode(m){
 }
 function setModifiedFilter(f){ modifiedFilter = f; currentPage = 1; refreshGallery(); }
 setSection("characters");
+
+
+// ---- Chat tab (v0.20.3): conversations per character ----
+let chatCharacterId = null, chatConversationId = null, chatConversations = [], chatMessages = [], chatSettings = null;
+function chatCharacter(){ return characters.find(c=>c.id===chatCharacterId) || null; }
+async function loadChatSettings(){
+  try{
+    chatSettings = await api("/api/chat/settings");
+    $("chatBaseUrl").value = chatSettings.base_url || "";
+    $("chatModel").value = chatSettings.model || "";
+    $("chatApiKey").value = "";
+    $("chatApiKey").placeholder = chatSettings.has_api_key ? "API key saved — leave blank to keep it" : "leave blank if your endpoint needs no key";
+    $("chatSetupNote").innerHTML = chatSettings.configured
+      ? `Chat model configured: <b>${esc(chatSettings.model)}</b> at <code>${esc(chatSettings.base_url)}</code>${chatSettings.has_api_key ? " (API key saved)" : ""}. Replies come from that endpoint; personality, backstory, and knowledge files are sent as context.`
+      : `No chat model configured yet — replies are a clearly labeled demo echo. Point the studio at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.`;
+  }catch(e){ $("chatSettingsStatus").textContent = "Could not load chat settings: " + e.message; }
+}
+async function refreshChat(){
+  const sel = $("chatCharacter"); if(!sel) return;
+  if(!characters.length) await refreshCharacters();
+  const cur = chatCharacterId || sel.value || loadedCharacterId || selectedCharacterId || "";
+  sel.innerHTML = characters.length ? characters.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("") : `<option value="">No saved characters yet</option>`;
+  if(cur && characters.some(c=>c.id===cur)){ sel.value = cur; chatCharacterId = cur; }
+  else { chatCharacterId = sel.value || (characters[0]||{}).id || null; if(chatCharacterId) sel.value = chatCharacterId; }
+  await loadChatSettings();
+  await loadConversations();
+}
+async function loadConversations(keepId){
+  const box = $("chatConvList");
+  if(!chatCharacterId){ box.innerHTML = `<p class="mut">Save a character first, then chat with her here.</p>`; chatConversations=[]; renderChatMessages(); return; }
+  try{
+    const d = await api(`/api/characters/${chatCharacterId}/chats`);
+    chatConversations = d.conversations || [];
+  }catch(e){ box.innerHTML = `<p class="mut">Could not load conversations: ${esc(e.message)}</p>`; return; }
+  const want = keepId || chatConversationId;
+  if(want && chatConversations.some(c=>c.id===want)) chatConversationId = want;
+  else if(chatConversations.length) chatConversationId = chatConversations[0].id;
+  else chatConversationId = null;
+  renderConvList();
+  if(chatConversationId) await loadConversation(chatConversationId);
+  else { chatMessages = []; renderChatMessages(); }
+}
+function renderConvList(){
+  const box = $("chatConvList");
+  box.innerHTML = chatConversations.length ? chatConversations.map(c=>
+    `<button class="secondary ${c.id===chatConversationId?"active":""}" onclick="switchConversation('${c.id}')">${esc(c.title)} <span class="mut">· ${c.message_count} message${c.message_count===1?"":"s"}${c.rating==="adult"?" · adult":""}</span></button>`).join("")
+    : `<p class="mut">No conversations yet${mode==="sfw" ? " in SFW mode" : ""}. Start New Chat begins one.</p>`;
+}
+async function loadConversation(id){
+  try{
+    const d = await api(`/api/chats/${id}`);
+    chatConversationId = id; chatMessages = d.messages || [];
+  }catch(e){ chatMessages = []; $("status").textContent = "Could not open conversation: " + e.message; }
+  renderConvList(); renderChatMessages();
+}
+async function switchConversation(id){ await loadConversation(id); }
+function renderChatMessages(){
+  const box = $("chatMsgs"); const c = chatCharacter();
+  if(!chatConversationId){
+    box.innerHTML = `<p class="mut">${c ? `No conversation with ${esc(c.name)} yet — press Start New Chat.` : "Pick a character, then Continue Chat or Start New Chat."}</p>`;
+    return;
+  }
+  box.innerHTML = chatMessages.length ? chatMessages.map(m=>
+    `<div class="chatMsg ${m.role==="user"?"user":"assistant"}"><span class="who">${m.role==="user"?"You":esc(c?c.name:"Character")}${m.demo?" · demo":""}</span>${esc(m.content)}</div>`).join("")
+    : `<p class="mut">Say hello to ${esc(c?c.name:"her")}.</p>`;
+  box.scrollTop = box.scrollHeight;
+}
+async function openChat(charId, how){
+  chatCharacterId = charId; selectedCharacterId = charId;
+  setSection("chat");
+  await refreshChat();
+  if(how === "new") await startNewChat();
+  else if(!chatConversationId) await startNewChat();
+  const c = chatCharacter();
+  $("status").textContent = c ? `Chatting with ${c.name}.` : "Chat opened.";
+  $("chatInput").focus();
+}
+async function startNewChat(){
+  if(!chatCharacterId){ $("status").textContent = "Save a character first, then start a chat."; return; }
+  try{
+    const d = await api(`/api/characters/${chatCharacterId}/chats`, {method:"POST", body:JSON.stringify({})});
+    chatConversationId = d.conversation.id; chatMessages = [];
+    await loadConversations(chatConversationId);
+  }catch(e){ $("status").textContent = "Could not start chat: " + e.message; }
+}
+async function sendChat(){
+  const text = $("chatInput").value.trim();
+  if(!text) return;
+  if(!chatConversationId) await startNewChat();
+  if(!chatConversationId) return;
+  const c = chatCharacter();
+  chatMessages.push({role:"user", content:text});
+  $("chatInput").value = ""; renderChatMessages();
+  $("chatSendBtn").disabled = true;
+  const typing = $("chatTyping");
+  typing.style.display = ""; typing.textContent = `${c?c.name:"She"} is typing…`;
+  try{
+    const d = await api(`/api/chats/${chatConversationId}/send`, {method:"POST", body:JSON.stringify({message:text})});
+    chatMessages = d.messages || chatMessages;
+    await loadConversations(chatConversationId);
+  }catch(e){
+    chatMessages.pop(); $("chatInput").value = text; renderChatMessages();
+    $("status").textContent = "Chat: " + e.message;
+  }finally{
+    typing.style.display = "none"; $("chatSendBtn").disabled = false; $("chatInput").focus();
+  }
+}
+async function renameChat(){
+  if(!chatConversationId){ $("status").textContent = "Open a conversation first."; return; }
+  const cur = chatConversations.find(c=>c.id===chatConversationId);
+  const title = prompt("Conversation title:", cur ? cur.title : "");
+  if(title === null || !title.trim()) return;
+  try{
+    await api(`/api/chats/${chatConversationId}/rename`, {method:"POST", body:JSON.stringify({title:title.trim()})});
+    await loadConversations(chatConversationId);
+  }catch(e){ $("status").textContent = "Rename failed: " + e.message; }
+}
+async function deleteChat(){
+  if(!chatConversationId){ $("status").textContent = "Open a conversation first."; return; }
+  const cur = chatConversations.find(c=>c.id===chatConversationId);
+  if(!confirm(`Delete conversation "${cur?cur.title:""}"? This cannot be undone.`)) return;
+  try{
+    await api(`/api/chats/${chatConversationId}/delete`, {method:"POST", body:JSON.stringify({})});
+    chatConversationId = null; chatMessages = [];
+    await loadConversations();
+    $("status").textContent = "Conversation deleted.";
+  }catch(e){ $("status").textContent = "Delete failed: " + e.message; }
+}
+async function saveChatSettings(clearKey){
+  try{
+    chatSettings = await api("/api/chat/settings", {method:"POST", body:JSON.stringify({
+      base_url:$("chatBaseUrl").value.trim(), model:$("chatModel").value.trim(),
+      api_key:$("chatApiKey").value, clear_api_key:!!clearKey})});
+    $("chatSettingsStatus").textContent = clearKey ? "Saved API key cleared."
+      : (chatSettings.configured ? "Chat settings saved. Send a message to test the endpoint."
+                                 : "Chat settings saved. Add both a base URL and a model to leave demo echo.");
+    await loadChatSettings();
+  }catch(e){ $("chatSettingsStatus").textContent = "Could not save chat settings: " + e.message; }
+}
+function wireChat(){
+  $("chatCharacter").addEventListener("change", async e=>{ chatCharacterId = e.target.value || null; chatConversationId = null; chatMessages=[]; await loadConversations(); });
+  $("chatNewBtn").addEventListener("click", startNewChat);
+  $("chatRenameBtn").addEventListener("click", renameChat);
+  $("chatDeleteBtn").addEventListener("click", deleteChat);
+  $("chatSendBtn").addEventListener("click", sendChat);
+  $("chatInput").addEventListener("keydown", e=>{ if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); sendChat(); } });
+  $("chatSettingsSave").addEventListener("click", ()=>saveChatSettings(false));
+  $("chatKeyClear").addEventListener("click", ()=>saveChatSettings(true));
+}
 
 // ---- Sculpt tab (v0.20.2): GLB import + minimal offline WebGL viewer ----
 let sculptModels = [], sculptMeshes = [], sculptYaw = 0.6, sculptPitch = 0.25, sculptDist = 3.2, sculptCenter=[0,0,0], sculptScale=1;
@@ -931,6 +1128,8 @@ function renderCharacters(){
       <div class="mut">${c.age?c.age+" · ":""}${c.reference_id?"identity set":"no identity ref"}${c.lora_filename?" · LoRA: "+esc(c.lora_filename):""}</div>
       <div class="mut">owner ${esc(c.owner?.username||"admin")} · ${c.image_count||0} image${(c.image_count||0)===1?"":"s"}</div>
       ${c.personality?`<div class="mut">${esc(c.personality.slice(0,120))}${c.personality.length>120?"…":""}</div>`:""}
+      <div class="row"><button title="Open your most recent conversation with ${esc(c.name)}" onclick="event.stopPropagation();openChat('${c.id}','continue')">Continue Chat</button>
+      <button class="secondary" title="Start a fresh conversation with ${esc(c.name)}" onclick="event.stopPropagation();openChat('${c.id}','new')">Start New Chat</button></div>
       <div class="row">${c.id===loadedCharacterId
         ? `<button class="loadCharBtn" disabled title="This is the currently loaded character">Loaded ✓</button>`
         : `<button class="loadCharBtn" title="Make ${esc(c.name)} the active character and jump to Generate" onclick="event.stopPropagation();loadCharacter('${c.id}','generate')">Load character</button>`}</div>
@@ -1626,7 +1825,7 @@ async function toggleMode(){
       const data = await api("/api/mode",{method:"POST",body:JSON.stringify({mode:"adult",pin})});
       mode = data.mode;
     }
-    updateModeUI(); await refreshGallery(); await refreshCharacters();
+    updateModeUI(); await refreshGallery(); await refreshCharacters(); if(currentSection==="chat") await refreshChat();
   }catch(e){ $("status").textContent = e.message; }
 }
 initSculpt();
@@ -1693,12 +1892,40 @@ $("charImportBtnU").onclick = () => $("charImportFileU").click();
 $("charImportFileU").onchange = () => importCharacterFile("charImportFileU");
 $("rerollPresets").onclick = () => randomizePresets(false);
 $("clearPresets").onclick = () => randomizePresets(true);
+
+let _updateToastTimer=null;
+function showUpdateToast(title,msg,kind,sticky){
+  const t=$("updateToast"); if(!t) return;
+  t.className="show"+(kind?" "+kind:"");
+  t.innerHTML=`<b>${esc(title)}</b>${esc(msg||"")}`;
+  clearTimeout(_updateToastTimer);
+  if(!sticky) _updateToastTimer=setTimeout(()=>{t.className="";},8000);
+}
+async function restartDashboardAndReload(){
+  showUpdateToast("Restarting dashboard…","The page will reload itself and show the new version badge.","",true);
+  try{ await api("/api/dashboard/restart",{method:"POST",body:"{}"}); }catch(e){}
+  await new Promise(res=>setTimeout(res,2500));
+  for(let i=0;i<60;i++){
+    try{ const r=await fetch("/api/state",{cache:"no-store"}); if(r.ok){ location.reload(); return true; } }catch(e){}
+    await new Promise(res=>setTimeout(res,1000));
+  }
+  showUpdateToast("Dashboard has not come back yet","Check for a new black window; if none appeared, double-click start_prototype.bat, then refresh.","error",true);
+  return false;
+}
+async function finishUpdateSuccess(version){
+  const v=version||"new version";
+  try{ sessionStorage.setItem("omniusPendingUpdate",String(v)); }catch(e){}
+  showUpdateToast(`Updated to v${v}`,"Update applied. Refreshing the UI now so the new version loads…","success",true);
+  $("status").textContent=`Updated to v${v}. Refreshing the UI…`;
+  await new Promise(res=>setTimeout(res,1600));
+  await restartDashboardAndReload();
+}
 $("updateBtn").onclick = () => $("updateFile").click();
 $("updateFile").onchange = async () => {
   const file = $("updateFile").files[0];
   if(!file) return;
   if(!confirm(`Install update from ${file.name}? Your gallery, config.json, PIN, and checkpoint settings will be preserved. A backup of the current app files will be saved first.`)) return;
-  $("status").textContent = "Checking update version…";
+  $("status").textContent = "Checking update version…"; showUpdateToast("Installing update…","Checking the update zip version…","",true);
   try{
     let r = await fetch("/api/update",{method:"POST",headers:{"Content-Type":"application/zip"},body:file});
     let data = await r.json().catch(()=>({}));
@@ -1709,13 +1936,13 @@ $("updateFile").onchange = async () => {
         $("status").textContent = `Update cancelled — still running v${data.current}. Pick the release zip you meant (filenames carry the version, e.g. local-photoreal-prototype-v${data.current}.zip).`;
         $("updateFile").value=""; return;
       }
-      $("status").textContent = "Installing update…";
+      $("status").textContent = "Installing update…"; showUpdateToast("Installing update…","Verifying and installing — gallery and settings are preserved.","",true);
       r = await fetch("/api/update?confirm=1",{method:"POST",headers:{"Content-Type":"application/zip"},body:file});
       data = await r.json().catch(()=>({}));
     }
     if(!r.ok){ const err=new Error(data.error || ("HTTP "+r.status)); err.data=data; err.status=r.status; throw err; }
-    $("status").textContent = data.message;
-  }catch(e){ $("status").textContent = "Update failed: " + e.message; }
+    await finishUpdateSuccess(data.installed_version||data.incoming);
+  }catch(e){ $("status").textContent = "Update failed: " + e.message; showUpdateToast("Update failed",e.message+" Nothing was changed.","error"); }
   $("updateFile").value="";
 };
 
@@ -1893,8 +2120,8 @@ async function refreshEngine(){
     $("engineStop").disabled = remote || e.status==="stopped";
     $("engineRestart").disabled = remote || e.status==="starting";
     $("engineLocalNote").textContent = remote
-      ? "Remote is selected, so Launch/Stop/Restart for this laptop's engine are disabled — the remote box is started/stopped at the provider. Update UI / restart dashboard (directly above the Update button) still works and does not touch the remote box."
-      : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard lives right below these engine controls, directly above the Update button.";
+      ? "Remote is selected, so Launch/Stop/Restart for this laptop's engine are disabled — the remote box is started/stopped at the provider. Update UI / restart dashboard (above the engine controls) still works and does not touch the remote box."
+      : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard is above these engine controls.";
     return e;
   }catch(err){
     $("engineStatus").textContent="Engine status unavailable: "+err.message+" — the studio still works; check the engine in Admin when you want to generate.";
@@ -1971,21 +2198,11 @@ $("engineLaunch").onclick=()=>engineAction("launch");
 $("engineStop").onclick=()=>engineAction("stop");
 $("engineRestart").onclick=()=>engineAction("restart");
 $("dashboardRestart").onclick=async()=>{
-  if(!confirm("Restart the dashboard now? Its black window will close and reopen, and this page will reload itself. ComfyUI keeps running. Use this after installing an update.")) return;
+  if(!confirm("Restart the dashboard now? Its black window will close and reopen, and this page will reload itself. ComfyUI keeps running.")) return;
   $("dashboardRestart").disabled=true;
-  $("status").textContent="Restarting dashboard… waiting for the new one to come up, then this page reloads itself.";
-  try{ await api("/api/dashboard/restart",{method:"POST",body:"{}"}); }catch(e){ /* server exits mid-reply; expected */ }
-  // Wait for the old server to go away, then for the new one to answer.
-  await new Promise(res=>setTimeout(res,2500));
-  for(let i=0;i<60;i++){
-    try{
-      const r=await fetch("/api/state",{cache:"no-store"});
-      if(r.ok){ location.reload(); return; }
-    }catch(e){ /* still restarting */ }
-    await new Promise(res=>setTimeout(res,1000));
-  }
-  $("status").textContent="Dashboard has not come back yet. Check for a new black window; if none appeared, double-click start_prototype.bat in the prototype folder, then refresh.";
-  $("dashboardRestart").disabled=false;
+  $("status").textContent="Restarting dashboard…";
+  const ok=await restartDashboardAndReload();
+  if(!ok) $("dashboardRestart").disabled=false;
 };
 setInterval(()=>{ if(!document.hidden) refreshEngine(); }, 8000);
 
@@ -2219,7 +2436,7 @@ function renderUpdate(u){
     badge.title="Omnius Studio version";
     $("updateInstallBtn").style.display="none";
     $("updateStatus").textContent=u.installed_version
-      ? `v${u.installed_version} installed — restart the dashboard (Update UI below) to run it.`
+      ? `v${u.installed_version} installed — restart the dashboard (Update UI above) to run it.`
       : u.error ? u.error
       : u.checked_at ? `You're up to date (v${u.current_version}).`
       : "Not checked yet this session.";
@@ -2245,19 +2462,22 @@ $("autoUpdateStable").onchange=async()=>{
   catch(e){ $("status").textContent="Could not save automatic-update setting: "+e.message; }
 };
 $("updateInstallBtn").onclick=async()=>{
+  showUpdateToast("Downloading update…","Downloading from GitHub, then verifying its checksum and installing.","",true);
+  $("updateInstallBtn").disabled=true;
   const install=async(confirm)=>api("/api/update/install-latest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm}),timeoutMs:180000});
   try{
     let r;
     try{ r=await install(false); }
     catch(e){
       if(e.data && e.data.needs_confirmation){
-        if(!confirm(e.data.message)) { $("status").textContent="Update cancelled — still running v"+PAGE_VERSION+"."; return; }
+        if(!confirm(e.data.message)) { $("status").textContent="Update cancelled — still running v"+PAGE_VERSION+"."; showUpdateToast("Update cancelled","Still running v"+PAGE_VERSION+".",""); $("updateInstallBtn").disabled=false; return; }
         r=await install(true);
       } else throw e;
     }
-    $("status").textContent=r.message||"Update installed. Restart the dashboard to run it.";
     renderUpdate(r);
-  }catch(e){ $("status").textContent="Update failed: "+e.message; }
+    await finishUpdateSuccess(r.installed_version||r.latest_version);
+  }catch(e){ $("status").textContent="Update failed: "+e.message; showUpdateToast("Update failed",e.message,"error"); }
+  $("updateInstallBtn").disabled=false;
 };
 
 (async()=>{
@@ -2291,6 +2511,10 @@ $("updateInstallBtn").onclick=async()=>{
         `double-click <b>start_prototype.bat</b> in the prototype folder, then refresh this page. ` +
         `(Admin → “Update UI / restart dashboard” also works when the page responds.)`;
     }
+    try{ const pending=sessionStorage.getItem("omniusPendingUpdate");
+      if(pending){ sessionStorage.removeItem("omniusPendingUpdate");
+        showUpdateToast(`Updated to v${pending}`,`You are now running v${s.version||pending} — badge confirmed.`,"success"); }
+    }catch(e){}
     $("status").textContent=`Prototype v${s.version||"?"} · Checkpoint: ${s.checkpoint} · ${s.width}x${s.height} · ${s.steps} steps · CFG ${s.cfg}`;
     try{
       const h=await api("/api/health",{timeoutMs:8000});
@@ -2312,6 +2536,7 @@ $("updateInstallBtn").onclick=async()=>{
   if(s && s.update) step("updateRender", ()=>renderUpdate(s.update));
   step("updateCheck", ()=>checkUpdates(false));
   step("inpaintEditor", ()=>initInpaintEditor());
+  step("chatWire", ()=>wireChat());
 })();
 </script>
 </body>

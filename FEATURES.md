@@ -16,7 +16,7 @@ Omnius character system).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.2**
+> **Version described: 0.20.3**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-studio-v<version>.zip` (renamed from
 > `local-photoreal-prototype-v<version>.zip` at v0.19.5, now that the
@@ -52,8 +52,8 @@ every model.
 
 ## The screen at a glance
 
-Five tabs across the top left: **Characters**, **Generate**, **Edit**,
-**Upload**, and **Admin**. Controls live on the left; the big area on
+Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
+**Sculpt**, **Edit**, **Upload**, and **Admin**. Controls live on the left; the big area on
 the right shows whatever that tab works with (character cards, the
 image gallery, or account results). The header always shows the engine
 status, the current version, a **Local Enabled / Remote Enabled**
@@ -574,6 +574,50 @@ revocation. Design only for now; see the design overview in the repo.
 ---
 
 
+## Chat tab — talk with your characters
+
+**What it is:** a **Chat** tab between Characters and Generate. Pick a
+character and talk with her. Every character card also has **Continue
+Chat** (opens your most recent conversation with her) and **Start New
+Chat** buttons, right above Load character. Each character can have
+**many conversations**; switch between them in the Chat tab's
+conversation list, rename them, or delete them. Transcripts are saved
+in `data/chats.json` on this computer and survive restarts and updates.
+Exporting chats inside portable character bundles arrives with package
+v2 — until then they live with the studio, so back up `data/` as usual.
+
+**How she knows who she is:** each reply is built from the character's
+personality, backstory, likes, and dislikes, plus relevant chunks of
+her knowledge files (simple keyword retrieval for now — embeddings
+later), the recent conversation, and a rolling-summary field per
+conversation (a placeholder note for very long chats today; model-written
+summaries come later). Characters are fictional adults, 21+, and are
+instructed never to claim to be real people.
+
+**The chat model (bring your own):** the studio talks to any
+**OpenAI-compatible** endpoint you configure in the Chat tab — base
+URL, model name, and an API key only if your endpoint needs one
+(stored in `config.json`, never shown again, never logged). Examples:
+**Ollama** at `http://127.0.0.1:11434/v1`, **LM Studio** at
+`http://127.0.0.1:1234/v1`, or a rented/remote server. Local endpoints
+keep chat private and free; remote ones may cost per message at their
+rates and your messages leave the machine — that trade is yours to
+choose, and the settings say so plainly. **Until an endpoint is
+configured, replies are a clearly labeled demo echo** so the whole flow
+can be tried safely. A typing indicator shows while she answers
+(streaming replies come later).
+
+**SFW mode governs chat too, server-side:** the system prompt orders
+safe-for-work replies, adult-mode conversations are hidden, explicit
+messages are not sent, and any reply that slips through is held back.
+Age-ambiguous/minor content is blocked in both modes, same as images.
+
+**Why text first:** this is step one of the video-first chat vision —
+text now, voice next, then real-time video presence (LocAvatar-class)
+on rented hardware. Same character, same memory, escalating presence.
+
+---
+
 ## Sculpt tab — 3D characters, and why there are two kinds
 
 **What it is:** a **Sculpt** tab between Generate and Edit. Pick a
@@ -642,6 +686,35 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.3 — 2026-12-20
+- **What/how:** Update feedback popup for both GitHub Download &
+  install and manual zip: progress (downloading/verifying/installing),
+  success "Updated to vX.Y.Z", automatic dashboard restart + UI reload,
+  and a post-reload toast confirming the running badge version (pending
+  notice persisted in sessionStorage across the restart). Failures show
+  a plain-reason popup. Admin left reordered exactly: user search,
+  Check for updates/Download, manual Update, Update UI/restart
+  dashboard, Local/Remote engine + Launch/Stop/Restart, GitHub
+  repository, Keeper folder, Costs (balance+usage) last.
+- **Why:** Chris reported no feedback when clicking to update — no way
+  to tell it had applied. Now the popup proves it and refreshes the UI
+  so the new version displays without manual steps.
+- **What/how (Chat, added same version before release):** new **Chat**
+  tab between Characters and Generate; **Continue Chat** / **Start New
+  Chat** buttons on character cards above Load character; multiple
+  conversations per character with switcher, rename, delete; transcripts
+  persisted in `data/chats.json` across restarts/updates (bundle export
+  noted for package v2). OpenAI-compatible endpoint settings (base URL,
+  model, API key stored in config, never returned/logged) for
+  Ollama/LM Studio/remote; unconfigured = clearly labeled demo echo;
+  typing indicator (streaming later). System prompt from personality/
+  backstory/likes/dislikes + keyword knowledge chunks + rolling-summary
+  placeholder; SFW mode enforced server-side (prompt, hidden adult
+  conversations, blocked sends, held-back replies); fictional 21+.
+- **Why:** Chris chose video-first chat as the direction — user types
+  or talks, character video-chats back — and text chat is the
+  foundation step that works today, before voice and video presence.
 
 ### v0.20.2 — 2026-12-20
 - **What/how:** New **Sculpt** tab between Generate and Edit: character
