@@ -95,6 +95,7 @@
 <nav class="topNav" aria-label="Studio sections">
   <button id="nav-characters" onclick="setSection('characters')">Characters</button>
   <button id="nav-generate" onclick="setSection('generate')">Generate</button>
+  <button id="nav-sculpt" onclick="setSection('sculpt')">Sculpt</button>
   <button id="nav-edit" onclick="setSection('edit')">Edit</button>
   <button id="nav-upload" onclick="setSection('upload')">Upload</button>
   <button id="nav-admin" onclick="setSection('admin')">Admin</button>
@@ -223,6 +224,40 @@
     <p class="mut" id="sizeNote"></p>
     <label>Prompt preview</label>
     <div class="spec" id="preview"></div>
+      <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
+    </div>
+
+    <div class="section" id="section-sculpt">
+      <h2>Sculpt — 3D workspace</h2>
+      <p class="mut">Give a character a 3D body. Sculpt her in <b>Humanoit</b> (free, open-source, runs in your browser), export a rigged <b>.glb</b>, and import it here — it is stored with her on this computer. SFW mode hides adult-flagged models.</p>
+      <div class="row">
+        <a href="https://humanoit.dev/" target="_blank" rel="noopener"><button type="button">Open Humanoit</button></a>
+        <a href="https://github.com/azakhary/humanoit" target="_blank" rel="noopener"><button type="button" class="secondary">Humanoit on GitHub</button></a>
+      </div>
+      <label>Character</label>
+      <select id="sculptCharacter"></select>
+      <label>Import GLB model for this character</label>
+      <div class="row" style="align-items:end">
+        <div><label>Rating</label><select id="sculptRating"><option value="">Current mode</option><option value="sfw">Flag SFW</option><option value="nsfw">Flag NSFW</option></select></div>
+        <button class="secondary" id="sculptImportBtn">Import .glb</button>
+        <input type="file" id="sculptImportFile" accept=".glb,model/gltf-binary" hidden>
+      </div>
+      <div id="sculptModelList" style="margin-top:10px"></div>
+      <canvas id="sculptCanvas" width="640" height="480" style="width:100%;max-width:640px;background:#0d0f14;border:1px solid var(--line);border-radius:10px;margin-top:10px;touch-action:none"></canvas>
+      <p class="mut" id="sculptViewerNote">Drag to orbit, scroll to zoom. Built-in offline viewer (no downloads): shows mesh shape with simple shading; textures/animation arrive in a later version.</p>
+      <h3>Recipe bundle (package v2, planned)</h3>
+      <p class="mut">Shared bundles will strip restricted publisher mesh/rig parts and carry the <b>recipe</b> instead — control values, measurements, hair/garment patterns, textures, references, Humanoit version — plus a clean-stack (MPFB CC0) GLB for instant viewing. On import, “Rebuild in Humanoit” restores the original locally. See the portable format spec.</p>
+      <div class="row">
+        <button class="secondary" id="sculptRecipeExport" disabled title="Arrives with character package v2">Export recipe (planned)</button>
+        <button class="secondary" id="sculptRecipeImport" disabled title="Arrives with character package v2">Import / rebuild recipe (planned)</button>
+      </div>
+      <div class="detailBox"><b>Why two kinds of 3D, and what you can share</b>
+      <p class="mut"><b>Restricted assets:</b> Humanoit's <i>code</i> is MIT (free), but some character packs, base meshes and rig data inside it belong to publishers (Epic/MetaHuman-linked) whose terms travel with exports. Using them privately at home is fine. Giving away or selling a model built from them may not be — passing it through another tool (e.g. TRELLIS) does not wash those terms off, because the result is still derived from restricted parts.</p>
+      <p class="mut"><b>Clean assets:</b> the MPFB/MakeHuman stack is CC0 — its makers claim no rights over your output, so a model built that way is fully yours to share or sell. Quality trade: parametric rather than photoscanned.</p>
+      <p class="mut"><b>Recipe stripping (why it exists):</b> when you share a character, the bundle removes restricted mesh/rig parts and carries your <i>recipe</i> instead — control values, measurements, hair/garment patterns, your textures and references. Those are your work and freely tradeable. A clean-stack GLB rides along so the receiver sees her in 3D instantly.</p>
+      <p class="mut"><b>Round-trip:</b> on import, “Rebuild in Humanoit” replays the recipe in the receiver's own Humanoit with their own licensed assets, restoring the original. Slider-driven characters restore near-perfectly; freeform hand-sculpted detail beyond sliders is approximated; a different Humanoit version may shift results slightly (the bundle records the version).</p>
+      <p class="mut"><b>License manifest:</b> every bundle lists each part and its terms, so nobody has to guess what they may do with it.</p>
+      <p class="mut"><b>Share:</b> recipes, clean GLBs, your textures/patterns/references. <b>Don't share:</b> raw Humanoit exports built on publisher packs, or derivatives of them, unless you've read those publisher terms and they allow it.</p></div>
       <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
     </div>
     <div class="section" id="section-edit">
@@ -504,7 +539,7 @@ let remoteBalance = null; // last balance payload from server + fetchedAt, for l
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.1";
+const PAGE_VERSION = "0.20.2";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -530,12 +565,13 @@ function placeUserSearch(name){
 function setSection(name){
   currentSection = name;
   rightOverride = null;
-  ["characters","generate","edit","upload","admin"].forEach(n=>{
+  ["characters","generate","sculpt","edit","upload","admin"].forEach(n=>{
     $("section-"+n).classList.toggle("active", n===name);
     $("nav-"+n).classList.toggle("active", n===name);
   });
   placeUserSearch(name);
   applyRightPanel();
+  if(name==="sculpt") refreshSculpt();
   if(name==="upload" && currentTab!=="uploads"){ currentTab="uploads"; currentPage=1; refreshGallery(); }
   if(name==="admin") adminSearch();
 }
@@ -549,6 +585,143 @@ function setEditMode(m){
 }
 function setModifiedFilter(f){ modifiedFilter = f; currentPage = 1; refreshGallery(); }
 setSection("characters");
+
+// ---- Sculpt tab (v0.20.2): GLB import + minimal offline WebGL viewer ----
+let sculptModels = [], sculptMeshes = [], sculptYaw = 0.6, sculptPitch = 0.25, sculptDist = 3.2, sculptCenter=[0,0,0], sculptScale=1;
+async function refreshSculpt(){
+  const sel = $("sculptCharacter"); if(!sel) return;
+  const cur = sel.value || loadedCharacterId || "";
+  sel.innerHTML = characters.length ? characters.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("") : `<option value="">No saved characters yet</option>`;
+  if(cur && characters.some(c=>c.id===cur)) sel.value = cur;
+  await loadSculptModels();
+}
+async function loadSculptModels(){
+  const id = $("sculptCharacter").value; const box = $("sculptModelList");
+  if(!id){ box.innerHTML = `<p class="mut">Save a character first, then import her GLB here.</p>`; return; }
+  try{
+    const r = await fetch(`/api/characters/${id}/models`); const d = await r.json();
+    sculptModels = d.models || [];
+    box.innerHTML = sculptModels.length ? sculptModels.map(m=>`<div class="row" style="align-items:center;margin:4px 0"><span style="flex:1">${esc(m.name)} <span class="mut">(${(m.size/1048576).toFixed(2)} MB · ${esc(m.rating)})</span></span><button class="secondary" onclick="viewSculptModel('${id}','${esc(m.file)}')">View 3D</button></div>`).join("")
+      : `<p class="mut">No 3D models for her yet${mode==="sfw" ? " in SFW mode" : ""}. Sculpt in Humanoit, export .glb, import it above.</p>`;
+  }catch(e){ box.innerHTML = `<p class="mut">Could not list models: ${esc(e.message)}</p>`; }
+}
+async function viewSculptModel(charId, file){
+  $("sculptViewerNote").textContent = "Loading model…";
+  try{
+    const r = await fetch(`/api/models/${charId}/${encodeURIComponent(file)}`);
+    if(!r.ok) throw new Error((await r.json()).error || r.status);
+    parseGLB(await r.arrayBuffer()); drawSculpt();
+    $("sculptViewerNote").textContent = `Viewing ${file} — drag to orbit, scroll to zoom. Simple shading; textures/animation later.`;
+  }catch(e){ $("sculptViewerNote").textContent = "Viewer: " + e.message; }
+}
+function parseGLB(buf){
+  const dv = new DataView(buf);
+  if(dv.getUint32(0,true) !== 0x46546C67) throw new Error("not a GLB");
+  let off = 12, json = null, bin = null;
+  while(off < buf.byteLength){
+    const len = dv.getUint32(off,true), type = dv.getUint32(off+4,true);
+    const chunk = buf.slice(off+8, off+8+len);
+    if(type === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(chunk));
+    else if(type === 0x004E4942) bin = chunk;
+    off += 8 + len;
+  }
+  const acc = i => { const a = json.accessors[i], v = json.bufferViews[a.bufferView];
+    const comp = {5126:Float32Array,5123:Uint16Array,5125:Uint32Array,5121:Uint8Array}[a.componentType];
+    const n = {SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type];
+    return {data:new comp(bin, (v.byteOffset||0)+(a.byteOffset||0), a.count*n), n, count:a.count}; };
+  sculptMeshes = []; let mn=[1e9,1e9,1e9], mx=[-1e9,-1e9,-1e9];
+  (json.meshes||[]).forEach(mesh => (mesh.primitives||[]).forEach(pr => {
+    if(pr.attributes.POSITION === undefined) return;
+    const pos = acc(pr.attributes.POSITION);
+    const nor = pr.attributes.NORMAL !== undefined ? acc(pr.attributes.NORMAL) : null;
+    let idx = pr.indices !== undefined ? acc(pr.indices).data : null;
+    if(idx && idx instanceof Uint32Array) idx = new Uint32Array(idx);
+    for(let i=0;i<pos.count;i++) for(let k=0;k<3;k++){ const v=pos.data[i*3+k]; mn[k]=Math.min(mn[k],v); mx[k]=Math.max(mx[k],v); }
+    let color = [0.75,0.72,0.8];
+    const mat = json.materials && json.materials[pr.material||0];
+    const bc = mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorFactor;
+    if(bc) color = bc.slice(0,3);
+    sculptMeshes.push({pos:pos.data, nor:nor?nor.data:null, idx, color});
+  }));
+  if(!sculptMeshes.length) throw new Error("no mesh geometry in GLB");
+  sculptCenter = mn.map((v,i)=>(v+mx[i])/2);
+  sculptScale = 2 / Math.max(...mx.map((v,i)=>v-mn[i]), 0.001);
+}
+let sculptGL = null, sculptProg = null;
+function drawSculpt(){
+  const cv = $("sculptCanvas"); if(!cv || !sculptMeshes.length) return;
+  if(!sculptGL){
+    sculptGL = cv.getContext("webgl", {antialias:true});
+    if(!sculptGL){ $("sculptViewerNote").textContent = "WebGL unavailable in this browser."; return; }
+    const vs = `attribute vec3 p; attribute vec3 n; varying float l; uniform mat4 m;
+      void main(){ gl_Position = m * vec4(p,1.0); vec3 nn = normalize(mat3(m) * n);
+      l = 0.35 + 0.65 * abs(nn.z); }`;
+    const fs = `precision mediump float; varying float l; uniform vec3 c;
+      void main(){ gl_FragColor = vec4(c * l, 1.0); }`;
+    const sh = (t,src)=>{ const x=sculptGL.createShader(t); sculptGL.shaderSource(x,src); sculptGL.compileShader(x); return x; };
+    sculptProg = sculptGL.createProgram();
+    sculptGL.attachShader(sculptProg, sh(sculptGL.VERTEX_SHADER, vs));
+    sculptGL.attachShader(sculptProg, sh(sculptGL.FRAGMENT_SHADER, fs));
+    sculptGL.linkProgram(sculptProg);
+    let drag = null;
+    cv.addEventListener("pointerdown", e=>{ drag=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove", e=>{ if(!drag) return;
+      sculptYaw += (e.clientX-drag[0])*0.01; sculptPitch += (e.clientY-drag[1])*0.01;
+      sculptPitch = Math.max(-1.4, Math.min(1.4, sculptPitch)); drag=[e.clientX,e.clientY]; drawSculpt(); });
+    cv.addEventListener("pointerup", ()=>drag=null);
+    cv.addEventListener("wheel", e=>{ e.preventDefault();
+      sculptDist = Math.max(1.2, Math.min(10, sculptDist * (e.deltaY>0?1.1:0.9))); drawSculpt(); }, {passive:false});
+  }
+  const gl = sculptGL; gl.viewport(0,0,cv.width,cv.height);
+  gl.enable(gl.DEPTH_TEST); gl.clearColor(0.05,0.06,0.08,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(sculptProg);
+  const cy=Math.cos(sculptYaw), sy=Math.sin(sculptYaw), cp=Math.cos(sculptPitch), sp=Math.sin(sculptPitch);
+  const f=1/Math.tan(0.35), asp=cv.width/cv.height, near=0.01, far=100;
+  // column-major: perspective * translate(0,0,-dist) * rotX(pitch) * rotY(yaw) * scale * translate(-center)
+  const R=[cy,sp*sy,-cp*sy,0, 0,cp,sp,0, sy,-sp*cy,cp*cy,0, 0,0,0,1];
+  const sc=sculptScale, c=sculptCenter;
+  const M=[R[0]*sc,R[1]*sc,R[2]*sc,0, R[4]*sc,R[5]*sc,R[6]*sc,0, R[8]*sc,R[9]*sc,R[10]*sc,0,
+    -(R[0]*c[0]+R[4]*c[1]+R[8]*c[2])*sc, -(R[1]*c[0]+R[5]*c[1]+R[9]*c[2])*sc,
+    -(R[2]*c[0]+R[6]*c[1]+R[10]*c[2])*sc - sculptDist, 1];
+  const P=[f/asp,0,0,0, 0,f,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0];
+  const mul=(a,b)=>{ const o=new Array(16).fill(0);
+    for(let col=0;col<4;col++) for(let row=0;row<4;row++)
+      for(let k=0;k<4;k++) o[col*4+row]+=a[k*4+row]*b[col*4+k]; return o; };
+  gl.uniformMatrix4fv(gl.getUniformLocation(sculptProg,"m"), false, mul(P,M));
+  const pLoc=gl.getAttribLocation(sculptProg,"p"), nLoc=gl.getAttribLocation(sculptProg,"n");
+  sculptMeshes.forEach(mesh=>{
+    const mk=(data,loc,size)=>{ const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b);
+      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0); };
+    mk(mesh.pos,pLoc,3);
+    mk(mesh.nor || new Float32Array(mesh.pos.length), nLoc, 3);
+    gl.uniform3fv(gl.getUniformLocation(sculptProg,"c"), mesh.color);
+    if(mesh.idx){ const b=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);
+      const idx = mesh.idx instanceof Uint32Array ? mesh.idx : new Uint16Array(mesh.idx);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+      gl.drawElements(gl.TRIANGLES, idx.length, idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+    } else gl.drawArrays(gl.TRIANGLES, 0, mesh.pos.length/3);
+  });
+}
+function initSculpt(){
+  const btn=$("sculptImportBtn"), file=$("sculptImportFile"); if(!btn||!file) return;
+  btn.onclick=()=>file.click();
+  $("sculptCharacter").onchange=loadSculptModels;
+  file.onchange=async()=>{
+    const f=file.files[0]; file.value=""; if(!f) return;
+    const id=$("sculptCharacter").value;
+    if(!id){ $("status").textContent="Save/select a character first."; return; }
+    $("status").textContent=`Importing ${f.name}…`;
+    try{
+      const r=await fetch(`/api/characters/${id}/models`,{method:"POST",
+        headers:{"X-Filename":f.name,"X-Rating":$("sculptRating").value},body:f});
+      const d=await r.json(); if(!r.ok) throw new Error(d.error||r.status);
+      $("status").textContent=`3D model imported for her: ${d.model.name} (${d.model.rating}).`;
+      await loadSculptModels(); viewSculptModel(id, d.model.file);
+    }catch(e){ $("status").textContent="Model import failed: "+e.message; }
+  };
+}
+
 let characters = [], loadedCharacterId = null, selectedCharacterId = null;
 let selectedImageIds = new Set(), characterFilterId = null, characterFilterName = "";
 let ownerFilterActive = false, ownerFilterQuery = "", lastAdminSearchQuery = "";
@@ -1456,6 +1629,7 @@ async function toggleMode(){
     updateModeUI(); await refreshGallery(); await refreshCharacters();
   }catch(e){ $("status").textContent = e.message; }
 }
+initSculpt();
 $("modeBtn").onclick = toggleMode;
 document.addEventListener("keydown", e=>{
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);

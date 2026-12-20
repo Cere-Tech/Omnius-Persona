@@ -1,24 +1,7 @@
-# Omnius Studio (local-first prototype)
+# Omnius Studio — local photoreal prototype (6 GB VRAM edition)
 
-A local-first studio for fictional adult characters you actually own:
-create a character, generate images of her on your own GPU via ComfyUI,
-and export her as a portable `.character.zip` bundle (see
-`docs/portable-character-format.md`) that other tools can load.
-
-**Start here:** a fresh install seeds **Maia**, a fictional 28-year-old
-example character with four SFW photos, so you can try
-**Use this person** / **Use this setting** immediately
-(see `examples/README.md`).
-
-Rules of the project: characters are fictional adults (21+), no
-real-person likeness replication, your data stays on your machine.
-
----
-
-# Local Photoreal Prototype (6 GB VRAM edition)
-
-A private, local-first character image prototype developed and tuned on
-a laptop GPU with **6 GB VRAM**. It is deliberately
+A private, local-first character image prototype built for an ASUS ROG
+Zephyrus G14 GA401IV (RTX 2060 Max-Q, **6 GB VRAM**). It is deliberately
 tuned down so SDXL photoreal checkpoints can run with offloading:
 832x1216, batch size 1, 28 steps, CFG 5.5, tiled VAE decode.
 
@@ -627,6 +610,131 @@ why (when applicable), and when, per version — backfilled for major
 versions v0.3.0–v0.19.2. CONTRIBUTING requires both updates on every
 significant change. No functional changes.
 
+## Version 0.19.3 Versioned release zips + updater version check
+
+Release zips are now named `local-photoreal-prototype-v<version>.zip`
+(e.g. `local-photoreal-prototype-v0.19.3.zip`) so downloads from
+several iterations in a day can be told apart. **Maintenance rule:
+every release zip filename carries its version.** The filename itself
+does not matter to the updater — renaming a zip is harmless — because
+the updater reads `VERSION` from the `app.py` inside the zip and
+compares it with the running version before installing:
+
+- **Next sequential release** (patch+1, minor+1.0, or major+1.0.0):
+  installs as before.
+- **Same version**, **older version (downgrade)**, or a **jump
+  skipping versions**: the server replies `409
+  {needs_confirmation, current, incoming, kind}` and installs
+  nothing; the page asks "are you sure that was the right file?"
+  showing both versions, and only resubmits with `?confirm=1` if you
+  confirm. Jumping ahead is allowed — one update installs everything.
+- **No readable version** in the zip: refused with a plain error.
+
+Install: Admin → Update → choose
+`local-photoreal-prototype-v0.19.3.zip` → Update UI. Proof: badge
+**v0.19.3**.
+
+## Version 0.19.4 Load character button + Omnius Studio name
+
+The header/title now reads **Omnius Studio** (was "Character
+Studio"); SFW mode still shows the discreet plain "Studio".
+
+
+Every character card now has a prominent **Load character** button
+above Select/Edit. Clicking it makes her the active character
+(presets, face spec, personality, identity reference restored) and
+jumps to Generate, where the banner confirms who you're generating
+as. The currently loaded character's button reads **Loaded ✓** and
+is disabled. Select/Edit/Images/Export/Delete work as before.
+
+Install: Admin → Update → choose
+`local-photoreal-prototype-v0.19.4.zip` → Update UI. Proof: badge
+**v0.19.4**. Updating from an older version (skipping releases) asks
+for confirmation first — that's the v0.19.3 version check; one
+update installs everything, so confirm and proceed.
+
+## Version 0.19.5 Header Local/Remote switch + omnius-studio zip name
+
+A **Local Enabled / Remote Enabled** button now sits in the header,
+just left of the SFW switch, and flips the image engine between this
+laptop and the rented box from any tab. It uses the same save path as
+the Admin Local/Remote toggle, so the header button, Admin buttons,
+cost ticker, and header engine status always stay in sync. Switching
+**to** Remote (header or Admin) asks first with a billing reminder:
+a rented box is billed for as long as it runs, switching back to
+Local does not stop it, and the cost ticker is an estimate/reminder,
+not a shutoff — stop the box at the provider to stop billing.
+Switching back to Local is immediate, no confirmation.
+
+Release zips are renamed **`omnius-studio-v<version>.zip`** (was
+`local-photoreal-prototype-v<version>.zip`). **Maintenance rule:
+every release zip is named `omnius-studio-v<version>.zip`.** The
+filename still does not matter to the updater, which reads the
+version inside the zip.
+
+Install: Admin → Update → choose `omnius-studio-v0.19.5.zip` →
+Update UI. Proof: badge **v0.19.5** and a **Local Enabled** (or
+**Remote Enabled**) button in the header, left of the SFW switch.
+
+
+## Version 0.19.6 Remote balance tracker
+
+Admin gains a **remote balance tracker**: type your current provider
+balance (and storage cost per month, default $7) and press **Set
+balance**. The studio records the balance and the moment, banks each
+remote session's estimated GPU cost into a usage ledger (Local/Remote
+flips and rate changes count every minute once, at the rate then in
+force), and shows a live **estimated balance** in Admin: typed balance
+minus remote usage since set, minus storage accrued since set. Storage
+accrues even in Local mode (parked models still cost a little); GPU
+usage only accrues in Remote. Under $5 estimated it warns; below $0
+it warns louder. The header **Remote Enabled** button's tooltip shows
+the estimate too. Estimate only — the provider's balance is the truth;
+set the balance again any time (top-up, drift correction) to reconcile.
+
+Install: Admin → Update → choose `omnius-studio-v0.19.6.zip` →
+Update UI. Proof: badge **v0.19.6** and a **Remote balance tracker**
+in Admin under the engine controls.
+
+
+## Version 0.19.7 Usage & rates by model/service
+
+Admin gains a **Usage & rates** panel under the balance tracker:
+editable $/hr per category (Image generation, Video, Chat, Voice, 3D,
+Other / idle, plus custom rows you can add/remove; blank = engine
+hourly rate). Remote time is attributed by job type — image jobs
+(generate/refine/detail/upscale/inpaint/blend/Continuous) bank
+automatically, remote idle time banks as Other, and video/chat/voice/
+3D/custom usage can be logged manually in minutes until those features
+exist. Each category shows time (minutes/hours/days) and estimated
+past cost; the summary shows totals, blended $/hr, estimated balance
+remaining, and runway at the current burn rate. Past costs keep the
+rate they were banked at; the v0.19.6 ledger migrates into Other / idle
+so the balance estimate does not jump.
+
+Install: Admin → Update → choose `omnius-studio-v0.19.7.zip` →
+Update UI. Proof: badge **v0.19.7** and a **Usage & rates** panel in
+Admin under the balance tracker.
+
+
+## Version 0.19.8 GitHub update checking
+
+The studio checks GitHub Releases (default repository
+`Cere-Tech/omnius-studio`, changeable in Admin) on startup and via
+**Check for updates** in Admin. A newer release shows a yellow **<!>**
+beside the header version (hover names the version; click jumps to
+Admin), with release notes and **Download & install** in Admin.
+Downloads verify sha256 when the release provides one and install
+through the existing updater (version confirmation included; data and
+settings preserved). Optional **Automatically update to stable
+versions** (off by default) installs stable releases only while idle —
+never during generation/Continuous — then prompts a dashboard restart.
+Offline/no-releases is a plain status, not an error.
+
+Install: Admin → Update → choose `omnius-studio-v0.19.8.zip` →
+Update UI. Proof: badge **v0.19.8** and a **GitHub updates** panel in
+Admin.
+
 ## License
 
 Omnius Studio is released under the **MIT License** (copyright CereTech,
@@ -641,14 +749,17 @@ Update UI. Proof: badge **v0.19.9** (documentation/license-only release;
 note the LICENSE file itself arrives via the updater from the next
 update onward, since v0.19.8's updater predates it).
 
-## v0.20.0 — first official release (2026-12-19)
+## v0.20.0 — first official release prep (2026-12-19)
 
-- Update-installed message suggests **Update UI / restart dashboard**
-  first (page reloads itself), manual restart as the alternative.
-- Admin: Update UI section directly under the Update button, Image
-  engine controls below it.
-- Community Characters registry designed as a future phase (see
-  `docs/design-overview.md`) — not built yet.
+- Update-installed message now suggests **Update UI / restart
+  dashboard** first (page reloads itself), with the manual
+  close-window/run-`start_prototype.bat` path as the alternative.
+- Admin layout: the Update UI / restart dashboard section sits
+  directly under the Update button; Image engine controls are below
+  it.
+- Community Characters registry designed (GitHub-hosted public
+  manifest, SFW-only public assets, one-click import, reviewed
+  publishing, moderation/revocation) — future phase, not built.
 - Install: Admin → Update → choose `omnius-studio-v0.20.0.zip` →
   Update UI. Proof: badge **v0.20.0**.
 
@@ -662,3 +773,28 @@ update onward, since v0.19.8's updater predates it).
 - Install: Admin → Update → choose `omnius-studio-v0.20.1.zip` →
   Update UI (now directly above the Update button). Proof: badge
   **v0.20.1**.
+
+## v0.20.2 — Sculpt tab + 3D recipe spec (2026-12-20)
+
+New **Sculpt** tab between Generate and Edit: pick a character, open
+[Humanoit](https://humanoit.dev/) (free open-source browser 3D editor,
+[GitHub](https://github.com/azakhary/humanoit)), export a rigged .glb,
+import it per character, view it in the built-in offline viewer.
+SFW mode hides adult-flagged models server-side.
+
+**Why the recipe design:** Humanoit's code is MIT, but its publisher
+character packs/rig data carry terms that travel with exports — fine
+privately, not freely shareable, and derivatives (e.g. via TRELLIS)
+inherit that. Character package v2 (spec in
+`docs/portable-character-format.md`) therefore strips restricted
+mesh/rig parts at export and ships your **recipe** (control values,
+measurements, hair/garment patterns, your textures/references,
+Humanoit version) plus a clean-stack MPFB/MakeHuman **CC0** GLB for
+instant viewing and a license manifest. On import, rebuilding in the
+receiver's own Humanoit restores the original. Share recipes and clean
+GLBs freely; don't share raw publisher-pack exports unless their terms
+allow it. Full explanation: FEATURES.md, Sculpt section.
+
+Home: **studio.omni.us.org** → github.com/Cere-Tech/Omnius-Studio.
+Install: Admin → Update → `omnius-studio-v0.20.2.zip` → Update UI →
+badge **v0.20.2**, Sculpt tab between Generate and Edit.

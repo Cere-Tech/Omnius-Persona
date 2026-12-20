@@ -58,6 +58,72 @@ Rules:
   overwrites an existing one.
 - `owner` is optional in v1 (older bundles import as the local owner).
 
+
+## Package v2 — 3D recipe bundle (planned, spec only; v1 unchanged)
+
+v2 is additive: v1 bundles keep importing, and a v2 bundle without a
+`model/` folder is just a v1 character. No format break.
+
+### Why a recipe instead of shipping the sculpted mesh
+
+3D editors mix ingredients with different terms. Humanoit's code is
+MIT, but publisher character packs, base meshes, and rig data inside
+it carry terms that travel with exports. Private use is unrestricted;
+redistribution may not be, and derivatives (including meshes passed
+through image-to-3D tools such as TRELLIS) inherit the restriction.
+Meanwhile the creator's own work — proportions, control values,
+measurements, hair grooming, garment patterns, textures, references —
+is theirs and freely tradeable. So v2 ships the recipe, not the
+restricted ingredients: a recipe card, with restricted ingredients
+sourced locally by each receiver under their own licenses.
+
+### Bundle layout
+
+```
+<name>.character.zip
+  manifest.json            (format_version: 2)
+  portrait.<ext> / reference.<ext> / knowledge/   (as v1)
+  model/
+    recipe.json            control values, measurements, Humanoit
+                           version, sculpt notes, rating
+    hair/                  grooming data created by the author
+    garments/              sewing patterns created by the author
+    textures/              author's own textures
+    references/            front/side/back/face reference set
+    clean.glb              clean-stack (MPFB/MakeHuman CC0) rigged
+                           model fitted to the same measurements,
+                           for instant viewing without Humanoit
+    LICENSES.md            license manifest: every part + its terms
+```
+
+Restricted publisher mesh/rig data MUST NOT be included. Exporters
+strip it; importers refuse bundles whose license manifest declares
+restricted parts as redistributable.
+
+### Round-trip rebuild
+
+On import the studio shows `clean.glb` immediately and offers
+"Rebuild in Humanoit": the recipe is replayed in the receiver's local
+Humanoit (control values via its project/MCP interface), regenerating
+the original sculpt with locally licensed assets. Loss points, stated
+honestly: slider-driven characters restore near-perfectly; freeform
+hand-sculpted detail beyond sliders is approximated from references;
+Humanoit version mismatch may shift results — `recipe.json` records
+the version and importers warn on mismatch.
+
+### License manifest
+
+`model/LICENSES.md` lists each part, its origin, and its terms
+(e.g. recipe/textures/patterns: author's, shared under the bundle's
+stated terms; clean.glb: CC0 base, author's output unclaimed).
+Receivers must be able to tell, without guessing, what they may share.
+
+### Sharing guidance
+
+Share recipes, clean GLBs, author textures/patterns/references.
+Do not share raw exports built on restricted publisher assets, or
+derivatives of them, unless those terms explicitly allow it.
+
 ## Planned extensions (not in v1)
 
 SFW portrait variant, reference image sets, LoRA file + base-model

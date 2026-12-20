@@ -16,13 +16,13 @@ Omnius character system).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.1**
+> **Version described: 0.20.2**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-studio-v<version>.zip` (renamed from
 > `local-photoreal-prototype-v<version>.zip` at v0.19.5, now that the
 > studio has its name) — so downloads from different days can always
 > be told apart.
-> **Last updated: 2026-12-19**
+> **Last updated: 2026-12-20**
 
 ## License
 
@@ -573,12 +573,90 @@ revocation. Design only for now; see the design overview in the repo.
 
 ---
 
+
+## Sculpt tab — 3D characters, and why there are two kinds
+
+**What it is:** a **Sculpt** tab between Generate and Edit. Pick a
+character, open **Humanoit** (humanoit.dev — free, open-source 3D
+character editor in the browser: body/face sculpting, hair grooming,
+garments, animation), export a rigged **.glb**, import it here. Models
+are stored per character under `data/models/<character>/`, carry an
+SFW/NSFW flag, and SFW mode hides adult-flagged models server-side
+(list and file both). A built-in offline viewer (drag to orbit, scroll
+to zoom, simple shading — no downloads, works without internet) shows
+the mesh; textures/animation in the viewer come later.
+
+**Why two kinds of 3D — restricted vs clean assets.** This is the part
+that matters, so plainly:
+
+- **Restricted assets.** Humanoit's *code* is MIT — free for anything.
+  But some character packs, base meshes, and rig data inside it belong
+  to publishers (Epic/MetaHuman-linked), and their terms travel with
+  anything exported. Using them **privately at home is fine**. Giving
+  away or selling a model built from them may not be. Passing such a
+  model through another tool (for example TRELLIS image-to-3D) does
+  **not** wash the terms off: the result is still derived from
+  restricted parts, the same way remixing a song doesn't make it yours.
+- **Clean assets.** The MPFB/MakeHuman stack is **CC0**: its makers
+  claim no rights over your output, so a model built that way is fully
+  yours to share or sell. The honest trade is quality — parametric
+  rather than photoscanned. Other clean pieces: UniRig/SkinTokens
+  (MIT auto-rigging), GarmentCode (MIT sewing patterns), Blender hair
+  curves. The good automated face-fitting models (FLAME/SMPL family)
+  are non-commercial, which is the current gap.
+
+**Recipe stripping — why it exists.** When a character is shared
+(package v2, planned), the bundle **removes restricted mesh/rig parts**
+and carries the **recipe** instead: body/face control values,
+measurements, hair-grooming and garment-pattern data, your own
+textures and reference images, and the Humanoit version used. Those
+are *your work* and freely tradeable — a recipe card instead of a
+shipped meal. A **clean-stack GLB** rides along so the receiver sees
+her in 3D instantly, no Humanoit required.
+
+**Round-trip — getting the original back.** On import, "Rebuild in
+Humanoit" replays the recipe in the receiver's own Humanoit, using
+*their* licensed assets, restoring the original sculpt. Nothing
+restricted ever crosses the wire. Honest loss points: slider-driven
+characters restore near-perfectly; freeform hand-sculpted detail
+beyond the sliders travels as reference and is approximated; a
+different Humanoit version may shift results slightly, which is why
+the bundle records the version and warns on mismatch.
+
+**License manifest.** Every v2 bundle lists each part and its terms
+(recipe parts, clean GLB, textures), so nobody has to guess what they
+may do with what they received.
+
+**What to share / not share.** Share: recipes, clean-stack GLBs, your
+textures, patterns, and references. Don't share: raw Humanoit exports
+built on publisher packs, or derivatives of them, unless you have read
+those publisher terms and they allow it. Private use is unrestricted
+either way.
+
+Home: **studio.omni.us.org** redirects to the public repo
+(github.com/Cere-Tech/Omnius-Studio).
+
 ## Change log
 
 Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.2 — 2026-12-20
+- **What/how:** New **Sculpt** tab between Generate and Edit: character
+  selector, Open Humanoit links, per-character GLB import
+  (`data/models/<character>/`, glTF-validated, SFW flag enforced
+  server-side), built-in offline WebGL viewer (orbit/zoom, simple
+  shading), recipe export/import placeholders. Package-v2 3D recipe
+  spec written into the portable format doc. studio.omni.us.org
+  mentioned (redirect verified 2026-12-19).
+- **Why:** characters should be able to have a 3D body they own.
+  Humanoit (MIT code) is the best private sculptor, but its publisher
+  packs/rig data are restricted for sharing; the recipe-bundle design
+  (strip restricted parts, ship your recipe + clean CC0 GLB, rebuild
+  locally) keeps sharing clean without losing the original. Full
+  plain-English explanation in the Sculpt section above.
 
 ### v0.20.1 — 2026-12-19
 - **What/how:** Admin left-panel reorder. The Image engine section

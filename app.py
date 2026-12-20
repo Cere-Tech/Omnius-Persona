@@ -37,8 +37,9 @@ IMAGES = DATA / "images"
 GALLERY_FILE = DATA / "gallery.json"
 CHARACTERS_FILE = DATA / "characters.json"
 KNOWLEDGE = DATA / "knowledge"
+MODELS = DATA / "models"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.1"
+VERSION = "0.20.2"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once the studio goes online.
@@ -1044,6 +1045,62 @@ def save_gallery(items):
 characters_lock = threading.Lock()
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+
+
+# --- 3D models (Sculpt tab, v0.20.2): per-character GLB storage ---
+MODEL_MAX_BYTES = 200 * 1024 * 1024
+models_lock = threading.Lock()
+
+def models_dir(char_id):
+    return MODELS / char_id
+
+def load_models_meta(char_id):
+    f = models_dir(char_id) / "meta.json"
+    if f.exists():
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            return d if isinstance(d, list) else []
+        except Exception:
+            return []
+    return []
+
+def save_models_meta(char_id, items):
+    d = models_dir(char_id); d.mkdir(parents=True, exist_ok=True)
+    (d / "meta.json").write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+def list_models(char_id):
+    out = []
+    for m in load_models_meta(char_id):
+        if state["mode"] == "sfw" and m.get("rating") != "sfw":
+            continue
+        out.append(m)
+    return out
+
+def import_model(char_id, blob, filename, rating):
+    if not character_exists(char_id):
+        raise LookupError("character not found")
+    if len(blob) > MODEL_MAX_BYTES:
+        raise ValueError("Model is larger than 200 MB.")
+    if len(blob) < 12 or blob[:4] != b"glTF":
+        raise ValueError("Not a GLB file (missing glTF header). Export a binary .glb from Humanoit/Blender.")
+    if rating not in ("sfw", "nsfw"):
+        rating = "sfw" if state["mode"] == "sfw" else "nsfw"
+    if state["mode"] == "sfw" and rating != "sfw":
+        raise PermissionError("SFW mode: adult-flagged models cannot be imported or shown.")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(filename or "model.glb").name)[:80] or "model.glb"
+    if not name.lower().endswith(".glb"):
+        name += ".glb"
+    mid = uuid.uuid4().hex[:12]
+    stored = f"{mid}-{name}"
+    d = models_dir(char_id); d.mkdir(parents=True, exist_ok=True)
+    (d / stored).write_bytes(blob)
+    meta = {"id": mid, "file": stored, "name": name, "rating": rating,
+            "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest(),
+            "added_at": int(time.time())}
+    with models_lock:
+        items = load_models_meta(char_id); items.insert(0, meta)
+        save_models_meta(char_id, items)
+    return meta
 
 def load_characters():
     if CHARACTERS_FILE.exists():
@@ -3158,6 +3215,27 @@ class Handler(BaseHTTPRequestHandler):
             payload["continuous"] = dict(continuous_state)
             self.send_json(payload)
             return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/models$", path)
+        if m:
+            if not character_exists(m.group(1)):
+                self.send_json({"error": "character not found"}, code=404); return
+            self.send_json({"mode": state["mode"], "models": list_models(m.group(1))}); return
+        m = re.match(r"^/api/models/([A-Za-z0-9_-]{1,64})/([A-Za-z0-9._-]+)$", path)
+        if m:
+            meta = next((x for x in load_models_meta(m.group(1)) if x.get("file") == m.group(2)), None)
+            if not meta:
+                self.send_json({"error": "model not found"}, code=404); return
+            if state["mode"] == "sfw" and meta.get("rating") != "sfw":
+                self.send_json({"error": "hidden in SFW mode"}, code=403); return
+            f = models_dir(m.group(1)) / m.group(2)
+            if not f.exists():
+                self.send_json({"error": "model file missing"}, code=404); return
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "model/gltf-binary")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers(); self.wfile.write(data); return
         if path == "/api/characters":
             self.send_json({"mode": state["mode"], "version": VERSION,
                             "characters": [enrich_character(c)
@@ -3426,6 +3504,22 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self.send_json({"error": str(e)}, code=502)
             return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/models$", path)
+        if m:
+            length = int(self.headers.get("Content-Length", 0))
+            if length > MODEL_MAX_BYTES:
+                self.send_json({"error": "Model is larger than 200 MB."}, code=400); return
+            blob = self.rfile.read(length) if length else b""
+            try:
+                meta = import_model(m.group(1), blob, self.headers.get("X-Filename", ""),
+                                    str(self.headers.get("X-Rating", "")).lower())
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404); return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json({"model": meta}); return
         if path == "/api/characters/import":
             length = int(self.headers.get("Content-Length", 0))
             if length > BUNDLE_MAX_UNCOMPRESSED:
