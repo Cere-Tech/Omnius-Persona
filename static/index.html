@@ -255,6 +255,47 @@
     <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="detailMode" checked style="width:auto"> More detailed photos (eyes, teeth, hands)</label>
     <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="handsAway" style="width:auto"> Keep hands away from face</label>
     <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px"><input type="checkbox" id="varyPose" style="width:auto"> Vary pose each image (batches &amp; Continuous)</label>
+    <label>Pose lock (OpenPose skeleton)</label>
+    <div class="row"><div><select id="posePreset">
+      <option value="none" selected>None — prompt only</option>
+      <option value="standing-a-pose">Standing A-pose</option>
+      <option value="standing-relaxed">Standing relaxed</option>
+      <option value="sitting-chair">Sitting on a chair</option>
+      <option value="sitting-floor">Sitting on the floor</option>
+      <option value="kneeling">Kneeling</option>
+      <option value="lying">Lying down</option>
+      <option value="arms-raised">Arms raised</option>
+      <option value="walking">Walking</option>
+      <option value="custom">Custom skeleton image…</option>
+    </select></div>
+    <div><label>Pose strength <span id="poseStrengthVal">80%</span></label>
+    <input id="poseStrength" type="range" min="0" max="120" step="5" value="80"></div></div>
+    <div id="customSkeletonBox" style="display:none">
+      <input type="file" id="customSkeletonFile" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp">
+      <p class="mut" id="customSkeletonName">Upload an OpenPose skeleton image (colored stick figure on black works best).</p>
+    </div>
+    <p class="mut">Pose lock constrains her body to the skeleton through ControlNet instead of relying on prompt wording. Applies to single images, Candidates, blend, and Continuous. Needs the one-time <b>install_pose_lock.bat</b> model; without it, generation still runs prompt-only and the result warning says pose lock is missing. Higher strength obeys the skeleton more but can fight the scene; 80% is the everyday start.</p>
+    <label>Wardrobe lock</label>
+    <div class="row"><div><select id="wardrobePreset">
+      <option value="none" selected>None — scene decides outfit</option>
+      <option value="charcoal-yoga">Charcoal yoga outfit</option>
+      <option value="casual-jeans-tee">Casual jeans and tee</option>
+      <option value="evening-dress">Evening dress</option>
+      <option value="business">Business outfit</option>
+      <option value="cozy-sweater">Cozy sweater outfit</option>
+      <option value="summer-dress">Summer dress</option>
+      <option value="athletic">Athletic outfit</option>
+      <option value="custom">Custom wardrobe text…</option>
+    </select></div>
+    <div><label>Wardrobe reference strength <span id="wardrobeStrengthVal">55%</span></label>
+    <input id="wardrobeStrength" type="range" min="0" max="100" step="5" value="55"></div></div>
+    <textarea id="wardrobeCustom" style="min-height:52px;display:none" placeholder="Locked outfit, e.g. rust-orange corduroy jacket, cream turtleneck, dark green trousers, brown boots"></textarea>
+    <div class="row" style="align-items:center">
+      <div><input type="file" id="wardrobeRefFile" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"></div>
+      <div><button class="secondary" id="wardrobeRefClear" type="button">Clear wardrobe reference</button></div>
+    </div>
+    <p class="mut" id="wardrobeRefName">Optional wardrobe reference image: Persona crops to the torso/outfit region and feeds it through IPAdapter PLUS style transfer (face-off as much as a crop allows). Saved with the character when you save/update her.</p>
+    <p class="mut">Wardrobe lock adds a weighted outfit description to every image and blocks outfit-change wording. Presets are SFW/adult aware (evening/summer dress wording changes with mode). Honest limits: text lock biases strongly but a checkpoint can still alter details; a reference image biases fabric/colors/style, it does not copy a garment exactly and can drag pose/composition despite the torso crop. On 6 GB, pose + identity + wardrobe reference together mean more offloading and slower images.</p>
     <p class="mut">“Keep hands away from face” adds hands-down / face-fully-visible wording and blocks hands, hats, or hair covering the face — shown in the prompt preview. “Vary pose” rotates a pose phrase per image (arms at sides, hands in pockets, holding a coffee cup, arms crossed, hand on hip, walking toward camera, leaning on a wall, sitting relaxed) so batches and Continuous don't settle into one pose rut; the status line names the current pose.</p>
     <div class="row"><div><label>Auto-refine passes after each image</label>
       <select id="autoRefine"><option value="0">None (fastest)</option><option value="1" selected>1 light pass (recommended)</option><option value="2">2 light passes (best, slowest)</option></select></div></div>
@@ -317,7 +358,7 @@
       <h3>Reference set for Humanoit fitting</h3>
       <p class="mut">Humanoit's <b>References → Photos → Auto Align</b> wants aligned views nobody has lying around. This queues them: front full-body, side profile, back, face front, face profile — neutral background, even light, modest full-coverage fitted clothing, identity locked to her portrait (face-cropped). <b>Always SFW</b>, whatever mode you're in, because reference sets feed shareable 3D work. Shots generate one at a time; edit any instructions, untick any shot. Results are labeled in the gallery and saved as a set you can download as one zip for Humanoit.</p>
       <div id="refsetShots"></div>
-      <p class="mut"><b>Locked cleanest-image recipe:</b> identity strength is fixed at <b>75%</b> and quality at <b>Max</b> for every reference shot. These are fitting inputs, so the studio uses the strongest clean recipe automatically rather than offering selectors that could weaken the set.</p>
+      <p class="mut"><b>Locked cleanest-image recipe:</b> identity strength is fixed at <b>75%</b>, quality at <b>Max</b>, and <b>pose lock</b> (OpenPose ControlNet skeleton, strength 0.95) for every reference shot — the skeleton constrains her body to the alignment pose instead of relying on prompt wording. Pose lock needs the one-time <b>install_pose_lock.bat</b> download (about 774 MB); without it, sets still generate prompt-only and the status line says so. These are fitting inputs, so the studio uses the strongest clean recipe automatically rather than offering selectors that could weaken the set.</p>
       <div class="row" style="align-items:end">
         <button id="refsetStartBtn">Generate reference set</button>
         <button class="secondary" id="refsetCancelBtn" disabled>Cancel queue</button>
@@ -667,7 +708,7 @@ let remoteBalance = null; // last balance payload from server + fetchedAt, for l
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.7";
+const PAGE_VERSION = "0.20.8";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -1199,7 +1240,7 @@ function renderRefSetState(st){
     if(refsetPoll){ clearInterval(refsetPoll); refsetPoll=null; }
     if(st.error) el.textContent=(st.redo?"Redo stopped: ":"Reference set stopped: ")+st.error;
     else if(st.redo) el.textContent="Redo finished: the new image replaced that shot in the set, manifest, and gallery label.";
-    else if(st.total) el.textContent=`Reference set finished: ${st.done}/${st.total} shots. Open its card on the right to download the zip for Humanoit References.`;
+    else if(st.total) el.textContent=(st.pose_lock_message?st.pose_lock_message+" ":"")+`Reference set finished: ${st.done}/${st.total} shots. Open its card on the right to download the zip for Humanoit References.`;
   }
 }
 async function pollRefSet(){
@@ -1339,7 +1380,9 @@ function promptText(){
     : "";
   // "Vary pose" phrases are appended per image by the server (they rotate),
   // so they intentionally don't appear in this static preview.
-  return `photorealistic portrait of a fictional ${$("age").value}-year-old ${presets.gender?.prompt||"adult woman"} named ${$("name").value}, ${presetPrompt()}, ${s}, ${scene}${eye}${detail}${handsAway}, detailed natural skin, realistic photography`;
+  const wp=$("wardrobePreset")?.value; const wt=wp==="custom"?$("wardrobeCustom").value.trim():(WARDROBE_TEXT[wp]||"");
+  const wardrobe=wt?`, (wearing ${wt}:1.35), (same locked outfit throughout:1.25), outfit clearly visible`:"";
+  return `photorealistic portrait of a fictional ${$("age").value}-year-old ${presets.gender?.prompt||"adult woman"} named ${$("name").value}, ${presetPrompt()}, ${s}, ${scene}${eye}${detail}${handsAway}${wardrobe}, detailed natural skin, realistic photography`;
 }
 function render(){
   $("spec").textContent = Object.entries(presets).filter(([k])=>presetDefs[k] && presetVisible(k)).map(([k,v])=>`${presetDefs[k].label}: ${v.value}${v.choice==="Random"?" (random)":""}`).join("\n") + "\n" + Object.entries(spec).map(([k,v])=>`${k}: ${v}`).join("\n");
@@ -1350,6 +1393,14 @@ $("eyeContact").addEventListener("change",render);
 $("detailMode").addEventListener("change",render);
 $("handsAway").addEventListener("change",render);
 $("varyPose").addEventListener("change",render);
+$("posePreset").addEventListener("change",()=>{$("customSkeletonBox").style.display=$("posePreset").value==="custom"?"":"none";});
+$("poseStrength").addEventListener("input",()=>{$("poseStrengthVal").textContent=$("poseStrength").value+"%";});
+$("wardrobePreset").addEventListener("change",()=>{$("wardrobeCustom").style.display=$("wardrobePreset").value==="custom"?"":"none";render();});
+$("wardrobeCustom").addEventListener("input",render);
+$("wardrobeStrength").addEventListener("input",()=>{$("wardrobeStrengthVal").textContent=$("wardrobeStrength").value+"%";});
+$("customSkeletonFile").addEventListener("change",()=>{const f=$("customSkeletonFile").files[0];if(!f)return;const r=new FileReader();r.onload=()=>{customSkeletonData=r.result;customSkeletonLabel=f.name;$("customSkeletonName").textContent="Custom skeleton ready: "+f.name;};r.readAsDataURL(f);});
+$("wardrobeRefClear").onclick=()=>{wardrobeReferenceId=null;wardrobeReferenceLabel="";$("wardrobeRefFile").value="";$("wardrobeRefName").textContent="Wardrobe reference cleared. Text wardrobe lock still applies if selected.";};
+$("wardrobeRefFile").addEventListener("change",async()=>{const f=$("wardrobeRefFile").files[0];if(!f)return;try{const rating=mode==="sfw"?"sfw":"nsfw";const r=await fetch("/api/import-image",{method:"POST",headers:{"X-Filename":encodeURIComponent(f.name),"X-Rating":rating},body:f});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||("HTTP "+r.status));wardrobeReferenceId=d.item.id;wardrobeReferenceLabel=f.name;$("wardrobeRefName").textContent="Wardrobe reference ready: "+f.name+" — save/update the character to keep it with her.";await refreshGallery();}catch(e){$("wardrobeRefName").textContent="Wardrobe reference upload failed: "+e.message;}});
 $("cropIdentity").addEventListener("change",render);
 $("reroll").onclick = reroll;
 $("lockSpec").onclick = () => { locked=!locked; buildPresetUI(); $("status").textContent = locked ? "Face spec and presets locked for this character." : "Face spec and presets unlocked."; };
@@ -1556,6 +1607,7 @@ function characterPayload(id){
     default_portrait_id: (id && loaded) ? (loaded.default_portrait_id || referenceId || null)
                                         : (referenceId || null),
     reference_id: referenceId || ((id && loaded) ? loaded.reference_id : null) || null,
+    wardrobe: wardrobeState(),
     lora_filename: (id && loaded) ? loaded.lora_filename : null,
     lora_trigger: (id && loaded) ? loaded.lora_trigger : null
   };
@@ -1585,6 +1637,12 @@ function loadCharacter(id, dest="generate"){
   $("backstory").value = c.backstory || "";
   $("likes").value = c.likes || "";
   $("dislikes").value = c.dislikes || "";
+  const wd=c.wardrobe||{}; $("wardrobePreset").value=wd.preset||"none"; $("wardrobeCustom").value=wd.custom||"";
+  $("wardrobeStrength").value=Math.round((wd.strength??0.55)*100); $("wardrobeStrengthVal").textContent=$("wardrobeStrength").value+"%";
+  wardrobeReferenceId=(wd.reference_id && !c.wardrobe_reference_hidden)?wd.reference_id:null;
+  wardrobeReferenceLabel=wardrobeReferenceId?"Saved wardrobe reference":"";
+  $("wardrobeRefName").textContent=wardrobeReferenceId?"Saved wardrobe reference is set for this character. Upload another to replace it, or Clear to remove it.":(c.wardrobe_reference_hidden?"Saved wardrobe reference is adult-flagged, so it stays off in SFW mode.":"Optional wardrobe reference image: Persona crops to the torso/outfit region and feeds it through IPAdapter PLUS style transfer.");
+  $("wardrobeCustom").style.display=$("wardrobePreset").value==="custom"?"":"none";
   syncDupFields(false);
   locked = true;
   referenceId = (c.reference_id && !c.reference_hidden) ? c.reference_id : null;
@@ -1841,7 +1899,7 @@ async function refreshGallery(){
   galleryItems = data.items;
   $("gallery").innerHTML = data.items.map(i=>`
     <figure class="${i.id===referenceId?"selected":""} ${selectedImageIds.has(i.id)?"multiSelected":""}"><label class="selBox" title="Select this image (add to character, copy to keepers, or delete)"><input type="checkbox" ${selectedImageIds.has(i.id)?"checked":""} onchange="toggleImageSelection('${i.id}',this.checked)"></label><button class="favBtn ${i.favorite?"on":""}" title="${i.favorite?"Un-favorite":"Favorite"}" onclick="toggleFavorite('${i.id}',this)">${i.favorite?"★":"☆"}</button><button class="ratingBtn ${i.rating==="sfw"?"sfw":"nsfw"}" title="Currently flagged ${i.rating==="sfw"?"SFW — visible in SFW mode. Click to flag NSFW (hidden in SFW mode).":"NSFW — hidden in SFW mode. Click to flag SFW (visible in SFW mode)."}" onclick="setRating('${i.id}','${i.rating==="sfw"?"nsfw":"sfw"}')">${i.rating==="sfw"?"👁 SFW":"🙈 NSFW"}</button><img src="/images/${i.file}" alt="" onclick="openLightbox('${i.id}')">
-    <figcaption>${i.character?.name||"Character"} · <b>${i.rating==="sfw"?"SFW":"NSFW"}</b> · seed ${i.seed}<br>${i.checkpoint}${i.width?`<br>${i.width}×${i.height} · ${(i.width*i.height/1e6).toFixed(1)} MP`:""}${i.duration_seconds?` · took ${fmtDuration(i.duration_seconds)}`:""}${i.reference_id?`<br>identity reference used${i.reference_crop?" (face-cropped)":""}`:""}${i.pose?`<br>pose: ${esc(i.pose)}`:""}${i.upscale_factor?`<br>upscaled ${i.upscale_factor}× with ${i.upscale_model||"AI upscaler"}`:""}${i.refine_denoise?`<br>refined second pass (${Math.round(i.refine_denoise*100)}%)`:""}${i.detailed_from?`<br>face/hand detail pass`:""}${i.imported?`<br>imported image`:""}${i.blend_references?`<br>blend of two references`:""}${i.inpainted_from?`<br>region edit: ${esc(i.edit_prompt||"")}`:""}${i.character_id?`<br>assigned to ${esc(i.character_name||"character")}`:""}<br>owner ${esc(i.owner?.username||"admin")}</figcaption>
+    <figcaption>${i.character?.name||"Character"} · <b>${i.rating==="sfw"?"SFW":"NSFW"}</b> · seed ${i.seed}<br>${i.checkpoint}${i.width?`<br>${i.width}×${i.height} · ${(i.width*i.height/1e6).toFixed(1)} MP`:""}${i.duration_seconds?` · took ${fmtDuration(i.duration_seconds)}`:""}${i.reference_id?`<br>identity reference used${i.reference_crop?" (face-cropped)":""}`:""}${i.pose?`<br>pose: ${esc(i.pose)}`:""}${i.pose_preset?`<br>pose lock: ${esc(i.pose_preset)} ${Math.round((i.pose_strength??0.8)*100)}%${i.pose_lock?"":" (model missing — prompt-only)"}`:""}${i.wardrobe_text?`<br>wardrobe lock: ${esc(i.wardrobe_text)}${i.wardrobe_reference_applied?" + reference image":""}`:""}${i.upscale_factor?`<br>upscaled ${i.upscale_factor}× with ${i.upscale_model||"AI upscaler"}`:""}${i.refine_denoise?`<br>refined second pass (${Math.round(i.refine_denoise*100)}%)`:""}${i.detailed_from?`<br>face/hand detail pass`:""}${i.imported?`<br>imported image`:""}${i.blend_references?`<br>blend of two references`:""}${i.inpainted_from?`<br>region edit: ${esc(i.edit_prompt||"")}`:""}${i.character_id?`<br>assigned to ${esc(i.character_name||"character")}`:""}<br>owner ${esc(i.owner?.username||"admin")}</figcaption>
 <div class="galleryBtns"><button class="secondary" onclick="selectReference('${i.id}')">Use this person</button><button class="secondary" onclick="useSetting('${i.id}')">Use this setting</button></div><div class="galleryBtns"><button class="secondary" onclick="upscaleImage('${i.id}',2,this)">Upscale 2×</button><button class="secondary" onclick="upscaleImage('${i.id}',4,this)">Upscale 4×</button></div><div class="galleryBtns"><button class="secondary" onclick="refineImage('${i.id}',0.25,this)">Refine light 25%</button><button class="secondary" onclick="refineImage('${i.id}',0.45,this)">Refine strong 45%</button></div>${loadedCharacterId?`<div class="galleryBtns"><button class="secondary" onclick="setCharacterPortrait('${i.id}')">Set as character portrait</button></div>`:""}<div class="galleryBtns"><button class="secondary" onclick="setBlend('a','${i.id}')">Blend A</button><button class="secondary" onclick="setBlend('b','${i.id}')">Blend B</button></div><div class="galleryBtns"><button class="secondary" onclick="detailImage('${i.id}',this)">Detail face + hands</button><button class="secondary" title="Paint over an area and describe what should appear there" onclick="openInpaintEditor('${i.id}')">Edit region</button><button class="secondary" title="Copy this image into your keeper folder (set it in Admin). The original stays in the gallery." onclick="copyToKeepers(['${i.id}'],this)">Copy to keepers</button></div></figure>`).join("")
     || `<p class="mut">${currentTab==="uploads" ? "No uploads yet. Use the Upload tab to import an image generated elsewhere." : currentTab==="blended" ? "No blended images yet. Pick Blend A and Blend B on two gallery images, then Generate blend in Edit (Image) or Upload." : "No images in this mode yet."}</p>`;
   renderReference(); updateSelectionBar();
@@ -2620,6 +2678,10 @@ $("format").onchange=updateSizeNote; $("resolution").onchange=updateSizeNote; up
 let continuousRunning = false;
 // Mirrors POSE_VARIETY in app.py (server appends the phrase per image;
 // this copy only names the current pose in batch status lines).
+let customSkeletonData=null, customSkeletonLabel="", wardrobeReferenceId=null, wardrobeReferenceLabel="";
+const WARDROBE_TEXT={"charcoal-yoga":"charcoal opaque high-neck long-sleeve fitted yoga top and full-length high-waist charcoal yoga leggings","casual-jeans-tee":"plain fitted t-shirt, dark blue straight-leg jeans, and clean white sneakers","evening-dress":"elegant evening dress","business":"tailored blazer, plain blouse, straight trousers, and closed-toe shoes","cozy-sweater":"soft oversized knit sweater, comfortable full-length trousers, and ankle boots","summer-dress":"knee-length summer dress with short sleeves and flat sandals","athletic":"fitted athletic top with long sleeves, full-length athletic leggings, and running shoes"};
+function wardrobeState(){return {preset:$("wardrobePreset").value,custom:$("wardrobeCustom").value.trim(),strength:Number($("wardrobeStrength").value)/100,reference_id:wardrobeReferenceId};}
+function poseLockState(){return {preset:$("posePreset").value,strength:Number($("poseStrength").value)/100,custom_image:$("posePreset").value==="custom"?customSkeletonData:null};}
 const POSE_VARIETY = ["arms relaxed at sides","hands in pockets",
   "holding a coffee cup","arms crossed","one hand on hip",
   "walking toward the camera","leaning against a wall","sitting relaxed"];
@@ -2637,6 +2699,8 @@ function generatePayload(blendPayload, seedValue, poseIndex=0){
     hands_away_from_face:$("handsAway").checked,
     vary_pose:$("varyPose").checked,
     pose_index:poseIndex,
+    pose_lock:poseLockState(),
+    wardrobe:wardrobeState(),
     blend:blendPayload, format:$("format").value, resolution:$("resolution").value,
     auto_refine_passes:Number($("autoRefine").value),
     quality:$("qualityMode").value
@@ -2702,6 +2766,8 @@ async function runContinuous(blendPayload=null){
         `Continuous: ${cont.generated||0} generated` +
         (cont.phase && cont.running ? ` · now ${cont.phase}` : "") +
         (cont.pose ? ` · pose: ${cont.pose}` : "") +
+        (cont.pose_lock && cont.pose_lock!=="none" ? ` · pose lock: ${cont.pose_lock}` : "") +
+        (cont.wardrobe && cont.wardrobe!=="none" ? ` · wardrobe: ${cont.wardrobe}` : "") +
         (cont.auto_refine_passes ? ` · auto-refine ${cont.auto_refine_passes} pass(es) each` : "") +
         (cont.quality ? ` · Quality ${cont.quality}` : "") +
         `${cont.stop_requested?" — stopping after the current image…":""}. Press Stop, or change the Candidates dropdown, to end after the current image.`;
@@ -2780,10 +2846,11 @@ async function runGenerate(blendPayload=null){
           : `<div class="big">Done</div>`;
         card.style.padding="0"; card.style.overflow="hidden";
       }
+      window._lastGenWarning = data.warning || "";
       await refreshGallery();
     }
     currentTab = "gallery"; currentPage = 1; await refreshGallery();
-    $("status").textContent = "Done. The finished image(s) are in the Gallery tab below.";
+    $("status").textContent = "Done. The finished image(s) are in the Gallery tab below." + (window._lastGenWarning ? " " + window._lastGenWarning : "");
     setTimeout(()=>{ $("progressGallery").innerHTML=""; }, 4000);
   }catch(e){
     const card=$("ph-"+current);

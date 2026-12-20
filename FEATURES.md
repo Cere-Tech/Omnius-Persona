@@ -19,7 +19,7 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.7**
+> **Version described: 0.20.8**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -431,6 +431,32 @@ Characters/Edit.
   range); plain English works fine without. **Negative** — what to
   avoid. The **prompt preview** shows exactly what will be sent,
   including everything the toggles add. No surprises.
+- **Pose lock (Generate):** None, standing A-pose, standing
+  relaxed, sitting on a chair, sitting on the floor, kneeling,
+  lying down, arms raised, walking, or a custom OpenPose skeleton
+  image upload, with a strength slider (default 80%). Reuses the
+  reference-set ControlNet wiring/model detection; applies to
+  single images, Candidates, blend, and Continuous. Missing model
+  → prompt-only generation plus a plain warning naming
+  install_pose_lock.bat.
+- **Wardrobe lock (Generate, saved per character):** preset
+  outfits (charcoal yoga, casual jeans + tee, evening dress,
+  business, cozy sweater, summer dress, athletic), custom locked
+  outfit text, or None. The outfit is appended weighted
+  (`(wearing …:1.35)`, same-outfit 1.25) with outfit-change
+  negatives, shown in the prompt preview; evening/summer dress
+  wording is SFW/adult aware. Optional wardrobe reference image
+  (strength slider, default 55%) is torso-cropped and fed through
+  IPAdapter PLUS style transfer — face-off as much as a crop
+  allows — chained after any identity/blend reference. Preset,
+  custom text, strength, and reference are saved on the character
+  and restored on load. Honest limits: text lock biases strongly
+  but details can still drift; a reference biases fabric, colors,
+  and style rather than copying a garment exactly, and can drag
+  pose/composition despite the crop; pose + identity + wardrobe
+  reference together on 6 GB means more offloading and slower
+  images. Adult-flagged wardrobe references are skipped in SFW
+  mode with a plain warning.
 - **Toggles:** direct eye contact by default (scene wording about
   gaze always wins — ideal for a first reference photo); more
   detailed photos (eyes/teeth/hands wording + glitch blockers, on by
@@ -776,10 +802,31 @@ expression — and is identity-locked to the character's
 portrait/reference with a tight face-only crop (top 30% / center
 60%, so portrait outfit and pose cannot drag into the shot), so
 she stays herself from every
-angle. Identity strength is **locked at 75%** and quality at
-**Max** for every shot — no selectors — because these are fitting
-inputs and should use the cleanest recipe automatically; the server
-enforces both values even if a client sends different ones.
+angle. Identity strength is **locked at 75%**, quality at
+**Max**, and **pose lock** is on for every shot — no selectors —
+because these are fitting inputs and should use the cleanest recipe
+automatically; the server enforces the values even if a client
+sends different ones. Pose lock (v0.20.8) feeds a built-in
+OpenPose skeleton image (front A-pose / side / back / face front /
+face profile, drawn by Persona itself — no preprocessor node
+needed) through an SDXL OpenPose ControlNet at locked strength
+0.95, constraining her body to the alignment pose instead of
+relying on prompt wording, which Lustify kept ignoring (kneeling
+front shots, glaring front-facing "side profiles", dance poses).
+Model choice for 6 GB VRAM, researched 2026-12-20: thibaud's
+`control-lora-openposeXL2-rank256.safetensors` (~774 MB;
+https://huggingface.co/thibaud/controlnet-openpose-sdxl-1.0)
+loaded by ComfyUI core's ControlNetLoader, instead of a full SDXL
+ControlNet (~2.5 GB fp16 — xinsir/controlnet-openpose-sdxl-1.0 or
+the xinsir union ProMax, both Apache-2.0; either is accepted if
+already installed, union gets SetUnionControlNetType=openpose).
+A second depth/background control stacked beside SDXL + IPAdapter
+is not viable on 6 GB, so background stays prompt-enforced.
+One-time setup: run **install_pose_lock.bat** (downloads the
+774 MB model into ComfyUI/models/controlnet), restart the engine.
+Without the model, sets still generate prompt-only and the status
+line plainly says pose lock is missing and how to install it;
+the manifest records whether pose lock was ready.
 **Always SFW**, enforced server-side whatever mode the studio
 is in, because reference sets feed shareable 3D work; an
 adult-flagged identity reference is refused with a plain message.
@@ -896,6 +943,54 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.8 — 2026-12-20
+- **What/how (Generate pose picker + wardrobe lock, same
+  version):** pose lock also works for normal generation —
+  Generate tab picker (None, standing A-pose/relaxed, sitting
+  chair/floor, kneeling, lying, arms raised, walking, custom
+  skeleton upload), strength slider default 80%, same ControlNet
+  wiring and missing-model plain warning, applied to Candidates
+  and Continuous. Wardrobe lock added beside it: preset outfits
+  (charcoal yoga, casual jeans + tee, evening dress, business,
+  cozy sweater, summer dress, athletic; SFW/adult-aware wording)
+  or custom locked outfit text, appended weighted with
+  outfit-change negatives and shown in the prompt preview;
+  optional wardrobe reference image at a strength slider
+  (default 55%), torso-cropped into IPAdapter PLUS style
+  transfer chained after identity/blend. Wardrobe preset, custom
+  text, strength, and reference save per character and restore
+  on load; adult-flagged references skip in SFW mode with a
+  warning. Honest limits documented in the body: neither text
+  nor reference copies a garment exactly, reference can drag
+  composition, and stacking pose + identity + wardrobe on 6 GB
+  is slower.
+- **Why:** Chris asked whether pose lock could serve normal
+  gens too (yes — same skeleton law, everyday poses) and for
+  wardrobe locking so an outfit survives scene changes.
+- **What/how:** pose lock for reference sets. Persona draws a
+  built-in OpenPose skeleton per shot (front A-pose, side, back,
+  face front, face profile; stdlib PNG, no preprocessor/custom
+  node), uploads it to ComfyUI, and wires ControlNetLoader +
+  LoadImage + ControlNetApplyAdvanced (locked strength 0.95,
+  active 0–85% of sampling) into the generation workflow;
+  SetUnionControlNetType=openpose is added when the installed
+  model is a union file. Model researched for 6 GB VRAM:
+  thibaud control-lora-openposeXL2-rank256 (~774 MB) preferred
+  over full ~2.5 GB fp16 SDXL ControlNets (xinsir openpose /
+  union ProMax, Apache-2.0, both accepted if present); depth
+  stacking rejected as not viable on 6 GB beside SDXL+IPAdapter.
+  `install_pose_lock.bat` downloads the model into
+  ComfyUI/models/controlnet (added to the updater allowlist).
+  Graceful fallback: model missing → set still generates
+  prompt-only, status line and manifest plainly say pose lock
+  was not installed and how to fix it. Redo uses pose lock too.
+- **Why:** Chris's evidence runs showed Lustify ignoring
+  pose/background/outfit prompts despite heavy weighting —
+  kneeling, sitting, dance poses, front-facing "profiles".
+  Prompt begging had hit its limit; a skeleton constrains the
+  body itself. First real pose-locked set is the true test;
+  expect slower shots on 6 GB (extra model offloading).
 
 ### v0.20.7 — 2026-12-20
 - **What/how (shot-card percentage + tighter face framing, same

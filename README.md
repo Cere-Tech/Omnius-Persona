@@ -168,6 +168,34 @@ speed kills the fun.
 
 ## Version history (newest first)
 
+## Version 0.20.8 Pose lock for reference sets + Generate pose picker + wardrobe lock
+
+Normal generation gets pose lock too: a Generate tab picker
+(None, standing A-pose/relaxed, sitting chair/floor, kneeling,
+lying, arms raised, walking, custom skeleton upload) with a
+strength slider (default 80%), applied to Candidates and
+Continuous, with a plain warning if the pose-lock model is not
+installed yet. Wardrobe lock sits beside it: preset outfits
+(charcoal yoga, casual jeans + tee, evening dress, business,
+cozy sweater, summer dress, athletic — SFW/adult-aware wording)
+or custom locked outfit text, weighted into every prompt, plus
+an optional wardrobe reference image (torso-cropped IPAdapter
+PLUS style transfer, strength slider) saved per character.
+Honest limits: wardrobe text/reference bias the outfit strongly
+but do not copy a garment exactly, and stacking pose + identity
++ wardrobe reference on 6 GB is slower.
+
+Reference shots now carry a built-in OpenPose skeleton through an
+SDXL ControlNet (locked strength 0.95), so her body is constrained
+to the alignment pose instead of relying on prompt wording the
+checkpoint kept ignoring. One-time setup: run
+**install_pose_lock.bat** — it downloads
+`control-lora-openposeXL2-rank256.safetensors` (about 774 MB, the
+6 GB-friendly choice over ~2.5 GB full ControlNets) into
+`ComfyUI/models/controlnet`; restart the engine, then generate a
+reference set. Without the model, sets still generate prompt-only
+and the status line says pose lock is missing.
+
 ## v0.20.7 — README description + newest-first history + delete reference sets + logo rework + reference-set hardening + yoga outfit + per-shot Redo + hair/pose fix + reference lightbox + shot-card percentage + tighter face framing (2026-12-20)
 
 Reference shot cards now show an estimated percentage and

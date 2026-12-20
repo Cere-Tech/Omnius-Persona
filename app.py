@@ -41,12 +41,12 @@ CHATS_FILE = DATA / "chats.json"
 KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.7"
+VERSION = "0.20.8"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
 # Single-user for now; do not add accounts until that feature is chosen.
-UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat",
+UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat", "install_pose_lock.bat",
                "static/index.html", "static/favicon.ico", "static/favicon-16.png",
                "static/favicon-32.png", "static/apple-touch-icon.png",
                "static/icon-192.png", "static/icon-512.png",
@@ -1239,6 +1239,7 @@ def sanitize_character(body, existing=None):
         "dislikes": _cap_text(body.get("dislikes"), 2000),
         "default_portrait_id": image_ref("default_portrait_id"),
         "reference_id": image_ref("reference_id"),
+        "wardrobe": sanitize_wardrobe(body.get("wardrobe"), gallery_ids),
         "lora_filename": lora or None,
         "lora_trigger": _cap_text(body.get("lora_trigger"), 100).strip() or None,
         "owner": normalize_owner(body.get("owner") or (existing or {}).get("owner")),
@@ -1259,7 +1260,16 @@ def enrich_character(char):
     out["image_count"] = sum(1 for i in gallery_items
                              if i.get("character_id") == char.get("id"))
     for field, prefix in (("default_portrait_id", "portrait"),
-                          ("reference_id", "reference")):
+                          ("reference_id", "reference"),
+                          (None, "wardrobe_reference")):
+        if field is None:
+            field = None
+            item = gallery.get((char.get("wardrobe") or {}).get("reference_id")) if isinstance(char.get("wardrobe"), dict) else None
+            hidden = bool(item) and state["mode"] == "sfw" and item.get("rating") != "sfw"
+            out[prefix + "_file"] = None if (not item or hidden) else item.get("file")
+            out[prefix + "_hidden"] = hidden
+            out[prefix + "_rating"] = item.get("rating") if item else None
+            continue
         item = gallery.get(char.get(field))
         hidden = bool(item) and state["mode"] == "sfw" and item.get("rating") != "sfw"
         out[prefix + "_file"] = None if (not item or hidden) else item.get("file")
@@ -2056,7 +2066,189 @@ def reference_crop_box(item, crop_enabled=True, tight=False):
     return face_crop_box(*dims, tight=tight) if dims else None
 
 
-def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None):
+# --- Pose lock (v0.20.8): ControlNet/OpenPose for reference sets ---
+# Prompt weighting alone could not make Lustify stand still: front
+# shots knelt, side shots glared frontally, back shots turned and
+# presented. A skeleton image fed through an SDXL OpenPose
+# ControlNet constrains the body itself instead of begging in text.
+# Model choice for 6 GB VRAM (researched 2026-12-20): thibaud's
+# control-lora-openposeXL2-rank256 (774 MB, ComfyUI core loads it via
+# ControlNetLoader) over full SDXL ControlNets (~2.5 GB fp16:
+# xinsir/controlnet-openpose-sdxl-1.0, Apache-2.0; xinsir union
+# ProMax, Apache-2.0, also does depth but stacking a second control
+# on 6 GB beside SDXL+IPAdapter is not viable, so no depth lock).
+# Any of those files is accepted if already installed.
+POSE_LOCK_STRENGTH = 0.95
+POSE_LOCK_MODELS = [
+    "control-lora-openposeXL2-rank256.safetensors",
+    "thibaud_xl_openpose_256lora.safetensors",
+    "controlnet-openpose-sdxl.safetensors",
+    "OpenPoseXL2.safetensors",
+    "thibaud_xl_openpose.safetensors",
+    "diffusion_pytorch_model_promax.safetensors",
+    "xinsir_controlnet_union_sdxl_promax.safetensors",
+    "controlnet-union-sdxl-1.0.safetensors",
+]
+POSE_LOCK_MISSING_MESSAGE = (
+    "Pose lock model not installed yet, so this set generated "
+    "prompt-only (poses may wander). Run install_pose_lock.bat "
+    "(downloads control-lora-openposeXL2-rank256.safetensors, "
+    "about 774 MB, into ComfyUI/models/controlnet), restart the "
+    "engine, then generate again.")
+
+def pose_lock_status():
+    """(status, model_name, is_union). 'ready' if ComfyUI lists a
+    known SDXL OpenPose/union ControlNet file, else 'missing'."""
+    try:
+        info = json.loads(comfy_request(
+            "/object_info/ControlNetLoader", timeout=5).decode("utf-8"))
+    except Exception:
+        return ("missing", None, False)
+    names = []
+    _collect_strings(info, names)
+    lowered = {n.lower(): n for n in names}
+    for wanted in POSE_LOCK_MODELS:
+        if wanted.lower() in lowered:
+            name = lowered[wanted.lower()]
+            return ("ready", name, "union" in name.lower()
+                    or "promax" in name.lower())
+    return ("missing", None, False)
+
+# COCO-18 keypoints, normalized (x, y). Built-in skeletons: no
+# preprocessor/custom node needed, we draw the stick figure ourselves.
+_POSE_FRONT = {
+    "nose": (.50,.07),"neck": (.50,.16),
+    "r_sh": (.40,.17),"r_el": (.33,.34),"r_wr": (.29,.50),
+    "l_sh": (.60,.17),"l_el": (.67,.34),"l_wr": (.71,.50),
+    "r_hip": (.44,.47),"r_knee": (.43,.70),"r_ank": (.43,.93),
+    "l_hip": (.56,.47),"l_knee": (.57,.70),"l_ank": (.57,.93),
+    "r_eye": (.47,.06),"l_eye": (.53,.06),
+    "r_ear": (.44,.065),"l_ear": (.56,.065)}
+_POSE_SIDE = {
+    "nose": (.44,.07),"neck": (.50,.16),
+    "r_sh": (.50,.17),"r_el": (.51,.34),"r_wr": (.52,.50),
+    "l_sh": (.53,.17),"l_el": (.54,.34),"l_wr": (.55,.50),
+    "r_hip": (.50,.47),"r_knee": (.50,.70),"r_ank": (.49,.93),
+    "l_hip": (.53,.47),"l_knee": (.53,.70),"l_ank": (.54,.93),
+    "r_eye": (.46,.06),"l_eye": (.47,.06),
+    "r_ear": (.51,.065),"l_ear": (.52,.065)}
+_POSE_FACE_FRONT = {
+    "nose": (.50,.38),"neck": (.50,.72),
+    "r_sh": (.22,.78),"r_el": (.16,1.02),"r_wr": (.14,1.25),
+    "l_sh": (.78,.78),"l_el": (.84,1.02),"l_wr": (.86,1.25),
+    "r_hip": (.38,1.15),"r_knee": (.38,1.4),"r_ank": (.38,1.6),
+    "l_hip": (.62,1.15),"l_knee": (.62,1.4),"l_ank": (.62,1.6),
+    "r_eye": (.42,.32),"l_eye": (.58,.32),
+    "r_ear": (.30,.34),"l_ear": (.70,.34)}
+_POSE_FACE_SIDE = {
+    "nose": (.36,.38),"neck": (.52,.72),
+    "r_sh": (.52,.78),"r_el": (.54,1.02),"r_wr": (.55,1.25),
+    "l_sh": (.58,.78),"l_el": (.60,1.02),"l_wr": (.61,1.25),
+    "r_hip": (.50,1.15),"r_knee": (.50,1.4),"r_ank": (.50,1.6),
+    "l_hip": (.56,1.15),"l_knee": (.56,1.4),"l_ank": (.56,1.6),
+    "r_eye": (.42,.32),"l_eye": (.43,.32),
+    "r_ear": (.56,.34),"l_ear": (.57,.34)}
+def _pose_variant(base, **kw):
+    out=dict(base); out.update(kw); return out
+_POSE_RELAXED=_pose_variant(_POSE_FRONT,r_el=(.36,.35),r_wr=(.38,.52),l_el=(.64,.35),l_wr=(.62,.52),r_knee=(.45,.70),r_ank=(.45,.93),l_knee=(.55,.70),l_ank=(.55,.93))
+_POSE_SITTING_CHAIR=_pose_variant(_POSE_FRONT,neck=(.50,.14),r_sh=(.40,.15),l_sh=(.60,.15),r_el=(.35,.32),r_wr=(.42,.45),l_el=(.65,.32),l_wr=(.58,.45),r_hip=(.44,.46),l_hip=(.56,.46),r_knee=(.42,.62),l_knee=(.58,.62),r_ank=(.42,.90),l_ank=(.58,.90))
+_POSE_SITTING_FLOOR=_pose_variant(_POSE_FRONT,neck=(.50,.25),nose=(.50,.16),r_eye=(.47,.15),l_eye=(.53,.15),r_ear=(.44,.155),l_ear=(.56,.155),r_sh=(.40,.26),l_sh=(.60,.26),r_el=(.32,.43),r_wr=(.36,.60),l_el=(.68,.43),l_wr=(.64,.60),r_hip=(.44,.58),l_hip=(.56,.58),r_knee=(.30,.72),l_knee=(.70,.72),r_ank=(.58,.82),l_ank=(.42,.82))
+_POSE_KNEELING=_pose_variant(_POSE_FRONT,r_hip=(.44,.55),l_hip=(.56,.55),r_knee=(.43,.82),l_knee=(.57,.82),r_ank=(.43,.95),l_ank=(.57,.95))
+_POSE_LYING={"nose":(.18,.48),"neck":(.27,.50),"r_sh":(.29,.43),"r_el":(.36,.36),"r_wr":(.44,.38),"l_sh":(.29,.57),"l_el":(.36,.64),"l_wr":(.44,.62),"r_hip":(.55,.45),"r_knee":(.74,.43),"r_ank":(.92,.44),"l_hip":(.55,.55),"l_knee":(.74,.57),"l_ank":(.92,.56),"r_eye":(.17,.45),"l_eye":(.17,.51),"r_ear":(.20,.43),"l_ear":(.20,.57)}
+_POSE_ARMS_RAISED=_pose_variant(_POSE_FRONT,r_el=(.30,.08),r_wr=(.24,.02),l_el=(.70,.08),l_wr=(.76,.02))
+_POSE_WALKING=_pose_variant(_POSE_FRONT,r_el=(.34,.34),r_wr=(.40,.50),l_el=(.66,.34),l_wr=(.60,.50),r_knee=(.38,.68),r_ank=(.34,.92),l_knee=(.60,.70),l_ank=(.66,.90))
+POSE_PRESETS={"standing-a-pose":"Standing A-pose","standing-relaxed":"Standing relaxed","sitting-chair":"Sitting on a chair","sitting-floor":"Sitting on the floor","kneeling":"Kneeling","lying":"Lying down","arms-raised":"Arms raised","walking":"Walking"}
+WARDROBE_PRESETS={
+ "charcoal-yoga":{"label":"Charcoal yoga outfit","sfw":"charcoal opaque high-neck long-sleeve fitted yoga top and full-length high-waist charcoal yoga leggings","adult":"charcoal fitted long-sleeve yoga top and full-length high-waist charcoal yoga leggings"},
+ "casual-jeans-tee":{"label":"Casual jeans and tee","sfw":"plain fitted t-shirt, dark blue straight-leg jeans, and clean white sneakers","adult":"plain fitted t-shirt, dark blue straight-leg jeans, and clean white sneakers"},
+ "evening-dress":{"label":"Evening dress","sfw":"elegant modest floor-length evening dress with covered shoulders and a flowing skirt","adult":"elegant form-fitting floor-length evening gown with a flowing skirt"},
+ "business":{"label":"Business outfit","sfw":"tailored blazer, plain blouse, straight trousers, and closed-toe shoes","adult":"tailored blazer, plain blouse, straight trousers, and closed-toe shoes"},
+ "cozy-sweater":{"label":"Cozy sweater outfit","sfw":"soft oversized knit sweater, comfortable full-length trousers, and ankle boots","adult":"soft oversized knit sweater, comfortable full-length trousers, and ankle boots"},
+ "summer-dress":{"label":"Summer dress","sfw":"modest knee-length summer dress with short sleeves and flat sandals","adult":"knee-length summer dress with short sleeves and flat sandals"},
+ "athletic":{"label":"Athletic outfit","sfw":"opaque fitted athletic top with long sleeves, full-length athletic leggings, and running shoes","adult":"fitted athletic top with long sleeves, full-length athletic leggings, and running shoes"},
+}
+def sanitize_wardrobe(value,gallery_ids=None):
+    if not isinstance(value,dict): value={}
+    preset=str(value.get("preset") or "none")[:40]
+    if preset not in WARDROBE_PRESETS and preset not in ("none","custom"): preset="none"
+    try: strength=float(value.get("strength",0.55))
+    except Exception: strength=0.55
+    ref=value.get("reference_id") or None
+    if ref is not None:
+        ref=str(ref)
+        if not _ID_RE.match(ref) or (gallery_ids is not None and ref not in gallery_ids): ref=None
+    return {"preset":preset,"custom":_cap_text(value.get("custom"),500).strip(),"strength":max(0.0,min(1.0,strength)),"reference_id":ref}
+def wardrobe_lock_text(wardrobe,mode):
+    w=sanitize_wardrobe(wardrobe)
+    if w["preset"]=="custom": return w["custom"]
+    p=WARDROBE_PRESETS.get(w["preset"])
+    return p.get("sfw" if mode=="sfw" else "adult","") if p else ""
+POSE_SKELETONS = {"front-full": _POSE_FRONT, "side-full": _POSE_SIDE,
+                  "back-full": _POSE_FRONT,
+                  "face-front": _POSE_FACE_FRONT,
+                  "face-side": _POSE_FACE_SIDE,
+                  "standing-a-pose":_POSE_FRONT,"standing-relaxed":_POSE_RELAXED,
+                  "sitting-chair":_POSE_SITTING_CHAIR,"sitting-floor":_POSE_SITTING_FLOOR,
+                  "kneeling":_POSE_KNEELING,"lying":_POSE_LYING,
+                  "arms-raised":_POSE_ARMS_RAISED,"walking":_POSE_WALKING}
+_POSE_LIMBS = [("neck","r_sh"),("neck","l_sh"),("r_sh","r_el"),
+               ("r_el","r_wr"),("l_sh","l_el"),("l_el","l_wr"),
+               ("neck","r_hip"),("neck","l_hip"),("r_hip","l_hip"),
+               ("r_hip","r_knee"),("r_knee","r_ank"),
+               ("l_hip","l_knee"),("l_knee","l_ank"),
+               ("neck","nose"),("nose","r_eye"),("nose","l_eye"),
+               ("r_eye","r_ear"),("l_eye","l_ear")]
+_POSE_COLOURS = [(255,0,0),(255,85,0),(255,170,0),(255,255,0),
+                 (170,255,0),(85,255,0),(0,255,0),(0,255,85),
+                 (0,255,170),(0,255,255),(0,170,255),(0,85,255),
+                 (0,0,255),(85,0,255),(170,0,255),(255,0,255),
+                 (255,0,170),(255,0,85)]
+
+def pose_skeleton_png(shot_id, width, height):
+    """Draw the built-in OpenPose skeleton for a shot as PNG bytes
+    (stdlib only). Unknown/custom shots fall back to front A-pose."""
+    import zlib
+    pts = POSE_SKELETONS.get(shot_id, _POSE_FRONT)
+    px = {k: (x * width, y * height) for k, (x, y) in pts.items()}
+    img = bytearray(width * height * 3)
+    def stamp(cx, cy, r, colour):
+        for yy in range(max(0, int(cy - r)), min(height, int(cy + r) + 1)):
+            for xx in range(max(0, int(cx - r)), min(width, int(cx + r) + 1)):
+                if (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r:
+                    i = (yy * width + xx) * 3
+                    img[i:i+3] = bytes(colour)
+    thick = max(4, width // 160)
+    for idx, (a, b) in enumerate(_POSE_LIMBS):
+        (x1, y1), (x2, y2) = px[a], px[b]
+        steps = max(2, int(max(abs(x2-x1), abs(y2-y1))))
+        for t in range(steps + 1):
+            stamp(x1 + (x2-x1)*t/steps, y1 + (y2-y1)*t/steps,
+                  thick, _POSE_COLOURS[idx % len(_POSE_COLOURS)])
+    for i, (x, y) in enumerate(px.values()):
+        stamp(x, y, thick + 2, _POSE_COLOURS[i % len(_POSE_COLOURS)])
+    raw = b"".join(b"\x00" + bytes(img[y*width*3:(y+1)*width*3])
+                   for y in range(height))
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height,
+                                         8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+            + chunk(b"IEND", b""))
+
+
+def decode_custom_skeleton(value):
+    if not isinstance(value,str) or not value: raise ValueError("Custom skeleton image is empty.")
+    if "," in value[:64]: value=value.split(",",1)[1]
+    try: blob=base64.b64decode(value,validate=True)
+    except Exception: raise ValueError("Custom skeleton must be a PNG, JPG, or WebP image.")
+    if len(blob)>10*1024*1024: raise ValueError("Custom skeleton image is larger than 10 MB.")
+    if not (blob[:8]==b"\x89PNG\r\n\x1a\n" or blob[:3]==b"\xff\xd8\xff" or (blob[:4]==b"RIFF" and blob[8:12]==b"WEBP")):
+        raise ValueError("Custom skeleton must be a real PNG, JPG, or WebP image.")
+    return blob
+
+def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None, controlnet=None, wardrobe_ref=None):
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple",
               "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
@@ -2072,8 +2264,8 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
                          "cfg": cfg if cfg is not None else CONFIG["cfg"],
                          "sampler_name": CONFIG["sampler"],
                          "scheduler": CONFIG["scheduler"], "denoise": 1.0,
-                         "model": ["12", 0] if blend else (["10", 0] if reference_name else ["1", 0]), "positive": ["2", 0],
-                         "negative": ["3", 0], "latent_image": ["4", 0]}},
+                         "model": ["18", 0] if wardrobe_ref else (["12", 0] if blend else (["10", 0] if reference_name else ["1", 0])), "positive": ["23", 0] if controlnet else ["2", 0],
+                         "negative": ["23", 1] if controlnet else ["3", 0], "latent_image": ["4", 0]}},
         # Tiled decode keeps VAE memory low on 6 GB cards.
         "6": {"class_type": "VAEDecodeTiled",
               "inputs": {"samples": ["5", 0], "vae": ["1", 2],
@@ -2122,10 +2314,46 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
                                              "start_at": 0.0, "end_at": 1.0,
                                              "weight_type": "standard"}}
             model_ref = [apply_id, 0]
+    if wardrobe_ref:
+        # Wardrobe style reference: PLUS (not PLUS FACE), torso crop when
+        # known, style-transfer weighting. It biases outfit/fabric; it is
+        # not a garment-copy guarantee and can still drag pose/composition.
+        w_name,w_weight,w_crop=wardrobe_ref
+        base_model=["12",0] if blend else (["10",0] if reference_name else ["1",0])
+        workflow["15"]={"class_type":"IPAdapterUnifiedLoader","inputs":{"model":base_model,"preset":"PLUS (high strength)"}}
+        workflow["16"]={"class_type":"LoadImage","inputs":{"image":w_name}}
+        w_image=["16",0]
+        if w_crop:
+            cx,cy,cw,ch=(int(v) for v in w_crop)
+            workflow["17"]={"class_type":"ImageCrop","inputs":{"image":["16",0],"x":cx,"y":cy,"width":cw,"height":ch}}
+            w_image=["17",0]
+        workflow["18"]={"class_type":"IPAdapter","inputs":{"model":["15",0],"ipadapter":["15",1],"image":w_image,"weight":w_weight,"start_at":0.0,"end_at":1.0,"weight_type":"style transfer"}}
+    if controlnet:
+        # controlnet = (model_name, skeleton_image_name, strength, is_union)
+        cn_model, cn_image, cn_strength, cn_union = controlnet
+        workflow["20"] = {"class_type": "ControlNetLoader",
+                          "inputs": {"control_net_name": cn_model}}
+        workflow["21"] = {"class_type": "LoadImage",
+                          "inputs": {"image": cn_image}}
+        cn_ref = ["20", 0]
+        if cn_union:
+            workflow["22"] = {"class_type": "SetUnionControlNetType",
+                              "inputs": {"control_net": ["20", 0],
+                                         "type": "openpose"}}
+            cn_ref = ["22", 0]
+        workflow["23"] = {"class_type": "ControlNetApplyAdvanced",
+                          "inputs": {"positive": ["2", 0],
+                                     "negative": ["3", 0],
+                                     "control_net": cn_ref,
+                                     "image": ["21", 0],
+                                     "vae": ["1", 2],
+                                     "strength": cn_strength,
+                                     "start_percent": 0.0,
+                                     "end_percent": 0.85}}
     return workflow
 
 
-def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False):
+def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False, pose_lock_shot=None, pose_preset=None, pose_strength=0.8, custom_skeleton=None, wardrobe=None, wardrobe_reference_item=None):
     gen_started = time.time()
     # force_sfw: reference sets are always SFW (they feed public-facing
     # 3D fitting), whatever mode the studio is in.
@@ -2133,6 +2361,11 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     if force_sfw:
         prompt = sanitize_sfw_prompt(prompt, drop_scene=True)
     quality_name, quality_cfg = quality_preset(quality)
+    wardrobe=sanitize_wardrobe(wardrobe)
+    wardrobe_text=wardrobe_lock_text(wardrobe,mode)
+    if wardrobe_text:
+        prompt=append_prompt_terms(prompt,f"(wearing {wardrobe_text}:1.35), (same locked outfit throughout:1.25), outfit clearly visible")
+        negative=append_negative_terms(negative,"different outfit, changed clothes, random clothing, outfit change")
     # Anatomy guardrails on every generation (extra limbs are never the
     # intent). Hands-covering-face is only in the detailed-photos toggle
     # negative, since hands near the face can be a deliberate pose.
@@ -2194,7 +2427,38 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                                    crop_reference or force_sfw,
                                    tight=force_sfw)
                 if reference_item else None)
-    workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop)
+    wardrobe_ref=None; wardrobe_ref_applied=False; wardrobe_warning=None
+    if wardrobe_reference_item:
+        if mode=="sfw" and wardrobe_reference_item.get("rating")!="sfw":
+            wardrobe_warning="Wardrobe reference is adult-flagged, so it was skipped in SFW mode; wardrobe text lock still applied."
+        elif identity_addon_status()!="ready":
+            wardrobe_warning="Wardrobe reference skipped: IPAdapter add-on is not ready. Wardrobe text lock still applied."
+        else:
+            dims=reference_dimensions(wardrobe_reference_item)
+            crop=None
+            if dims:
+                dw,dh=dims; crop=(int(dw*.08),int(dh*.22),int(dw*.84),int(dh*.58))
+            wardrobe_ref=(upload_bytes_to_comfy((IMAGES/Path(wardrobe_reference_item.get("file","")).name).read_bytes(),"wardrobe-reference-"+Path(wardrobe_reference_item.get("file","image.png")).name),wardrobe["strength"],crop)
+            wardrobe_ref_applied=True
+    controlnet = None
+    pose_lock_applied = False
+    pose_warning=None
+    requested_pose=pose_lock_shot or pose_preset
+    if requested_pose:
+        _status, _cn_model, _cn_union = pose_lock_status()
+        if _status == "ready":
+            _w = width or CONFIG["width"]; _h = height or CONFIG["height"]
+            if custom_skeleton:
+                _blob=decode_custom_skeleton(custom_skeleton)
+                _skel=upload_bytes_to_comfy(_blob,"pose-lock-custom.png")
+            else:
+                _skel = upload_bytes_to_comfy(pose_skeleton_png(requested_pose, _w, _h),"pose-lock-" + requested_pose + ".png")
+            _strength=POSE_LOCK_STRENGTH if pose_lock_shot else max(0.0,min(1.2,float(pose_strength)))
+            controlnet = (_cn_model, _skel, _strength, _cn_union)
+            pose_lock_applied = True
+        else:
+            pose_warning=POSE_LOCK_MISSING_MESSAGE
+    workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop, controlnet=controlnet, wardrobe_ref=wardrobe_ref)
     client_id = str(uuid.uuid4())
     progress_state.update({"active": True, "prompt_id": None, "value": 0,
                            "max": quality_cfg["steps"], "node": None,
@@ -2268,7 +2532,12 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                     "reference_crop": bool(ref_crop) or bool(
                         blend and any(e[2] for e in blend)),
                     "hands_away_from_face": bool(hands_away),
-                    "pose": pose,
+                    "pose": pose, "pose_lock": pose_lock_applied,
+                    "pose_preset": pose_preset, "pose_strength": (max(0.0,min(1.2,float(pose_strength))) if pose_preset else None),
+                    "pose_lock_warning": pose_warning,
+                    "wardrobe": wardrobe, "wardrobe_text": wardrobe_text or None,
+                    "wardrobe_reference_applied": wardrobe_ref_applied,
+                    "wardrobe_warning": wardrobe_warning,
                     "checkpoint": CONFIG["checkpoint"], "width": width or CONFIG["width"], "height": height or CONFIG["height"], "size_label": size_label,
                     "quality": quality_name, "steps": quality_cfg["steps"],
                     "cfg": quality_cfg["cfg"],
@@ -3044,6 +3313,16 @@ def generate_one(body, progress_callback=None):
     # Face-crop identity reference defaults ON (also for older clients
     # that don't send the flag); only an explicit false disables it.
     crop_reference = body.get("crop_identity_reference", True) is not False
+    pose_body=body.get("pose_lock") if isinstance(body.get("pose_lock"),dict) else {}
+    pose_preset=str(pose_body.get("preset") or "none")
+    if pose_preset not in POSE_PRESETS and pose_preset!="custom": pose_preset="none"
+    try: pose_strength=float(pose_body.get("strength",0.8))
+    except Exception: pose_strength=0.8
+    pose_strength=max(0.0,min(1.2,pose_strength))
+    wardrobe=sanitize_wardrobe(body.get("wardrobe"),{i.get("id") for i in load_gallery()})
+    wardrobe_item=None
+    if wardrobe.get("reference_id"):
+        wardrobe_item=next((i for i in load_gallery() if i.get("id")==wardrobe["reference_id"]),None)
     if progress_callback:
         progress_callback("generating")
     item = generate(prompt, negative, seed, character, reference_item, strength,
@@ -3051,13 +3330,18 @@ def generate_one(body, progress_callback=None):
                     blend_items=blend_items, quality=quality_name,
                     crop_reference=crop_reference,
                     hands_away=hands_away, pose=pose,
-                    force_sfw=bool(body.get("_force_sfw")))
+                    force_sfw=bool(body.get("_force_sfw")),
+                    pose_lock_shot=body.get("_pose_lock"),
+                    pose_preset=None if pose_preset=="none" else pose_preset,
+                    pose_strength=pose_strength,
+                    custom_skeleton=pose_body.get("custom_image") if pose_preset=="custom" else None,
+                    wardrobe=wardrobe, wardrobe_reference_item=wardrobe_item)
     try:
         passes = int(body.get("auto_refine_passes", 0))
     except Exception:
         passes = 0
     passes = max(0, min(2, passes))
-    warning = None
+    warning = " ".join(x for x in (item.get("pose_lock_warning"),item.get("wardrobe_warning")) if x) or None
     for pass_no in range(passes):
         try:
             if progress_callback:
@@ -3156,7 +3440,9 @@ def start_continuous(body):
                                  "auto_refine_passes": passes,
                                  "vary_pose": bool(body.get("vary_pose")),
                                  "pose": (POSE_VARIETY[0]
-                                          if body.get("vary_pose") else None)})
+                                          if body.get("vary_pose") else None),
+                                 "pose_lock": (body.get("pose_lock") or {}).get("preset") if isinstance(body.get("pose_lock"),dict) else None,
+                                 "wardrobe": sanitize_wardrobe(body.get("wardrobe"))["preset"]})
     threading.Thread(target=_continuous_loop, args=(dict(body),),
                      daemon=True).start()
     return dict(continuous_state)
@@ -3591,6 +3877,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                 "character_name": char.get("name"),
                 "created_at": int(time.time()), "rating": "sfw",
                 "identity_strength": strength, "quality": quality,
+                "pose_lock": pose_lock_status()[0],
+                "pose_lock_strength": POSE_LOCK_STRENGTH,
                 "shots": []}
     ref_id = char.get("reference_id") or char.get("default_portrait_id")
     try:
@@ -3612,7 +3900,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                     "crop_identity_reference": True,
                     "format": shot.get("format", "portrait"),
                     "resolution": "large", "quality": quality,
-                    "_force_sfw": True}
+                    "_force_sfw": True,
+                    "_pose_lock": shot["id"]}
             item, _w = generate_one(
                 body, progress_callback=_refset_progress_callback(shot["id"]))
             # Label in gallery + copy into the set folder.
@@ -3718,6 +4007,8 @@ def start_reference_set(body):
             "error": None, "cancel_requested": False,
             "identity_strength": strength, "quality": quality,
             "redo": False, "redo_shot_id": None,
+            "pose_lock": pose_lock_status()[0],
+            "pose_lock_message": (None if pose_lock_status()[0] == "ready" else POSE_LOCK_MISSING_MESSAGE),
             "started_at": int(time.time())})
     threading.Thread(target=_refset_loop,
                      args=(char, shots, strength, quality),
@@ -3768,7 +4059,8 @@ def _refset_redo_loop(char, set_id, entry):
                 "format": shot["format"], "resolution": "large",
                 "quality": REFSET_QUALITY,
                 "seed": random.randint(0, 2**31 - 1),
-                "_force_sfw": True}
+                "_force_sfw": True,
+                    "_pose_lock": shot["id"]}
         item, _w = generate_one(
             body, progress_callback=_refset_progress_callback(shot["id"]))
         with refset_lock:
