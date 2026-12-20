@@ -4,7 +4,7 @@ Direction: a character creator first, then per-character chat and
 image/video generation, built around one idea — **characters are
 user-owned portable packages** (manifest, portrait, identity assets,
 knowledge, memory), not rows in someone else's database. The current
-dashboard is the admin/studio UI; a simpler public front-end comes
+dashboard is the admin/Persona UI; a simpler public front-end comes
 later, invite-only first, with age assurance before any public adult
 access.
 
@@ -48,7 +48,7 @@ platform refusing flagged content.
 
 ## Community Characters registry (future phase, design only)
 
-Studios will be able to browse and one-click import free public
+Persona installs will be able to browse and one-click import free public
 characters through a GitHub-hosted public manifest (name, thumbnail,
 description, tags, creator, bundle URL, sha256 checksum, status) —
 the same mechanism as update checking. Public assets are SFW only,
@@ -57,7 +57,7 @@ Publishing starts as a reviewed pull request to the registry repo,
 with creator attestation (fictional, 21+, no real-person likeness),
 automated format/SFW checks later, and the reporting +
 auto-quarantine + hash-revocation system above applied to listings:
-studios refuse flagged/revoked bundle hashes at import. GitHub first
+Persona installs refuse flagged/revoked bundle hashes at import. GitHub first
 (free, versioned, transparent); the manifest format is the standard,
 so hosting can move if it outgrows GitHub. Not built yet.
 

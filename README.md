@@ -1,4 +1,4 @@
-# Omnius Studio — local photoreal prototype (6 GB VRAM edition)
+# Omnius Persona — local photoreal prototype (6 GB VRAM edition)
 
 A private, local-first character image prototype built for an ASUS ROG
 Zephyrus G14 GA401IV (RTX 2060 Max-Q, **6 GB VRAM**). It is deliberately
@@ -826,3 +826,51 @@ SFW mode governs chat server-side; characters are fictional adults,
 21+. Text chat is step one toward voice and video presence.
 Install proof: badge **v0.20.3**, Chat tab between Characters and
 Generate, Continue/Start New Chat on character cards.
+
+## v0.20.4 — Omnius Persona rename + Chat layout + Admin chat settings (2026-12-20)
+
+**Omnius Studio is now Omnius Persona** (formerly Studio — the
+character is the product: face, body, voice, memory, presence).
+Header/title renamed (SFW mode shows just "Persona"); release zips
+are now `omnius-persona-v<version>.zip`. The updater accepts both
+new and older `omnius-studio-v...zip` assets, manual zips are
+recognized by the version inside, and existing installs migrate
+their update-repository setting from Cere-Tech/Omnius-Studio to
+Cere-Tech/Omnius-Persona automatically (GitHub redirects the old
+repo name too). Characters, gallery, chats, config, and PIN are
+untouched by the rename.
+
+Chat tab: character cards on the right by default; starting,
+continuing, or switching a conversation moves it to the wide right
+side; **Exit chat** returns to the cards. Chat model settings moved
+to **Admin**, just above the remote balance / Usage & rates section
+(pointer left in the Chat tab).
+
+Install proof: badge **v0.20.4**, header **Omnius Persona**, Chat
+conversation wide on the right with Exit chat, chat model settings
+in Admin above the costs.
+
+## v0.20.5 — Sculpt reference-set generator (2026-12-20)
+
+The Sculpt tab can now manufacture the aligned reference images
+Humanoit fitting wants: front full-body (A-pose), side profile,
+back, face front close-up, face side profile — neutral background,
+even lighting, fitted plain clothing, neutral expression. Shots run
+as a sequential queue with editable per-shot instructions, progress,
+and cancel; identity is locked to the character's portrait/reference
+(face-cropped, adjustable strength). Reference sets are **always
+SFW**, enforced server-side in any mode, because they feed shareable
+3D work. Results are labeled in the gallery, saved under
+`data/reference_sets/<character>/` with a manifest, and downloadable
+as one zip to load into Humanoit **References → Photos → Auto Align**.
+
+The right side of Sculpt shows character cards on top and all
+reference sets underneath as cards (thumbnail, character, date,
+count); clicking a set opens a gallery of just its images with
+**Download zip for Humanoit**, and **Exit** returns to the default
+Sculpt screen.
+
+Supersedes unpublished v0.20.4 — one release gets the Persona rename
+and reference sets together. Install proof: badge **v0.20.5**,
+Sculpt tab shows "Reference set for Humanoit fitting" with five
+editable shots, character cards + reference-set cards on the right.

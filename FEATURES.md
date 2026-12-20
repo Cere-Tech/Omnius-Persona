@@ -1,7 +1,9 @@
-# Omnius Studio — features, in plain English
+# Omnius Persona — features, in plain English
 
-**Omnius Studio** is the name of this tool (the studio UI for the
-Omnius character system).
+**Omnius Persona** is the name of this tool (formerly Omnius
+Studio, renamed v0.20.4 — "Studio" said image tool; "Persona" says
+what it is: characters with faces, bodies, voices, memory, and
+presence. The character is the product).
 
 > **Living document — how to maintain it.** The body of this file
 > always describes the **most current** version of the tool: when a
@@ -16,28 +18,28 @@ Omnius character system).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.3**
+> **Version described: 0.20.5**
 > **Release-file rule:** every release zip filename carries its
-> version — `omnius-studio-v<version>.zip` (renamed from
-> `local-photoreal-prototype-v<version>.zip` at v0.19.5, now that the
-> studio has its name) — so downloads from different days can always
+> version — `omnius-persona-v<version>.zip` (formerly
+> `omnius-studio-v<version>.zip`; the updater accepts both names, and
+> manual update zips are recognized by the version inside them) — so downloads from different days can always
 > be told apart.
 > **Last updated: 2026-12-20**
 
 ## License
 
-Omnius Studio is **MIT-licensed** (copyright CereTech, 2026; see the
+Omnius Persona is **MIT-licensed** (copyright CereTech, 2026; see the
 `LICENSE` file): use it, modify it, share it, even sell it — just keep
 the copyright notice. Chris chose MIT on 2026-12-19 over Apache 2.0,
 copyleft (GPL/AGPL), MPL, and source-available options because maximum
 freedom and frictionless adoption fit the project's unbreakable
 open-source commitment and its goal of becoming a standard others build
-on. Note the license covers this studio's code and docs; AI models you
+on. Note the license covers Persona's code and docs; AI models you
 plug into it keep their own licenses.
 
 ## The idea in one paragraph
 
-This is a private studio for creating fictional adult characters (always
+This is a private persona studio for creating fictional adult characters (always
 21 or older, never based on real people) and generating photorealistic
 images of them on your own computer. Unlike subscription websites where
 your characters live on someone else's server and disappear if you stop
@@ -329,7 +331,7 @@ separate step. Local mode is complete and self-contained.
 
 **Updates:** Admin → choose an update zip → **Update UI**. Release
 zips are named with their version
-(`omnius-studio-v0.19.8.zip`) so a folder of downloads is
+(then `omnius-studio-v0.19.8.zip`, now `omnius-persona-v<version>.zip`) so a folder of downloads is
 easy to tell apart — but the name itself does not matter to the
 updater. Before installing, the studio reads the version inside the
 zip and compares it with the one you are running: the next sequential
@@ -345,7 +347,7 @@ and the running studio ever disagree about the version, with the fix
 in plain words. Never update mid-generation.
 
 **GitHub updates (v0.19.8):** the studio also checks GitHub Releases
-(default repository `Cere-Tech/omnius-studio`, changeable in Admin) on
+(default repository `Cere-Tech/Omnius-Persona`, changeable in Admin; old Omnius-Studio settings migrate automatically) on
 startup and whenever you press **Check for updates**. If a newer
 stable release exists, a yellow **<!>** appears beside the version in
 the upper-right; hovering says which version, and clicking the version
@@ -580,11 +582,15 @@ revocation. Design only for now; see the design overview in the repo.
 character and talk with her. Every character card also has **Continue
 Chat** (opens your most recent conversation with her) and **Start New
 Chat** buttons, right above Load character. Each character can have
-**many conversations**; switch between them in the Chat tab's
-conversation list, rename them, or delete them. Transcripts are saved
+**many conversations**; switch between them in the conversation
+list on the left, rename them, or delete them. The Chat tab opens
+on the character cards (right side) when no chat is active; once a
+chat starts, the conversation moves to the wide right side for full
+reading room, and **Exit chat** returns to the character cards
+(nothing is deleted by exiting). Transcripts are saved
 in `data/chats.json` on this computer and survive restarts and updates.
 Exporting chats inside portable character bundles arrives with package
-v2 — until then they live with the studio, so back up `data/` as usual.
+v2 — until then they live with Persona, so back up `data/` as usual.
 
 **How she knows who she is:** each reply is built from the character's
 personality, backstory, likes, and dislikes, plus relevant chunks of
@@ -594,8 +600,9 @@ conversation (a placeholder note for very long chats today; model-written
 summaries come later). Characters are fictional adults, 21+, and are
 instructed never to claim to be real people.
 
-**The chat model (bring your own):** the studio talks to any
-**OpenAI-compatible** endpoint you configure in the Chat tab — base
+**The chat model (bring your own):** Persona talks to any
+**OpenAI-compatible** endpoint you configure in **Admin** (Chat model settings, just
+above the remote balance / Usage & rates section) — base
 URL, model name, and an API key only if your endpoint needs one
 (stored in `config.json`, never shown again, never logged). Examples:
 **Ollama** at `http://127.0.0.1:11434/v1`, **LM Studio** at
@@ -629,6 +636,35 @@ SFW/NSFW flag, and SFW mode hides adult-flagged models server-side
 (list and file both). A built-in offline viewer (drag to orbit, scroll
 to zoom, simple shading — no downloads, works without internet) shows
 the mesh; textures/animation in the viewer come later.
+
+**Reference-set generator (v0.20.5).** Humanoit fitting
+(References → Photos → Auto Align) wants aligned views — front
+full-body, side profile, back, face front, face profile — that nobody
+has lying around, least of all a true side view. The Sculpt tab now
+queues exactly those shots: a batch queue where each shot carries its
+own editable instructions (untick or rewrite any), generated one at a
+time with progress and cancel. Every shot shares the fitting recipe —
+neutral background, even light, fitted plain clothing, neutral
+expression — and is identity-locked to the character's
+portrait/reference with face-crop, so she stays herself from every
+angle. **Always SFW**, enforced server-side whatever mode the studio
+is in, because reference sets feed shareable 3D work; an
+adult-flagged identity reference is refused with a plain message.
+Results are labeled in the gallery and saved as a set under
+`data/reference_sets/<character>/` with a manifest; **Download zip
+for Humanoit** bundles the labeled images for References import.
+On the right of Sculpt, character cards sit on top and **all
+reference sets across characters** appear underneath as cards
+(thumbnail, character, date, image count, shot labels, newest
+first). Clicking a set card opens a gallery of just that set's
+images on the right, with **Download zip for Humanoit** and an
+**Exit** button back to the default Sculpt screen (characters +
+set cards). It
+lives in Sculpt, not Generate, because it is not art generation — it
+manufactures the inputs the 3D model is fitted from. Honest limit:
+generated profiles are the model's best guess at her side/back;
+Auto Align fits sliders to them, and likeness still benefits from
+hand sculpting.
 
 **Why two kinds of 3D — restricted vs clean assets.** This is the part
 that matters, so plainly:
@@ -677,8 +713,11 @@ built on publisher packs, or derivatives of them, unless you have read
 those publisher terms and they allow it. Private use is unrestricted
 either way.
 
-Home: **studio.omni.us.org** redirects to the public repo
-(github.com/Cere-Tech/Omnius-Studio).
+Home: **studio.omni.us.org** redirects to the public repo;
+**persona.omni.us.org** is the new address once its subdomain is
+added. Repo: github.com/Cere-Tech/Omnius-Persona (formerly
+Omnius-Studio — GitHub redirects the old name, and existing installs
+migrate their update-repository setting automatically).
 
 ## Change log
 
@@ -686,6 +725,26 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.5 — 2026-12-20
+- **What/how:** Sculpt tab reference-set generator: queued batch
+  generation (editable per-shot instructions, progress, cancel) of
+  front/side/back full-body + face front/profile, neutral background,
+  even light, fitted plain clothing, identity-locked to the
+  character portrait with face-crop, SFW enforced server-side.
+  Labeled gallery results, saved sets with manifest, download-all
+  zip for Humanoit References import. Sculpt right side defaults to
+  character cards with all reference sets underneath as cards
+  (thumbnail/label/date/count); clicking a set opens a gallery of
+  just its images with zip download, Exit returns to the default
+  Sculpt screen.
+- **Why (set cards):** Chris asked before publishing — sets should
+  be browsable where they are made, not buried in the main gallery.
+- **Why:** Chris, fitting his first Humanoit character, had no side
+  view of her — nobody does. The studio should manufacture the
+  aligned inputs 3D fitting requires, in Sculpt where the 3D
+  workflow lives. Supersedes unpublished v0.20.4: one release
+  carries rename + reference sets together.
 
 ### v0.20.3 — 2026-12-20
 - **What/how:** Update feedback popup for both GitHub Download &

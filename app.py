@@ -10,6 +10,7 @@ Run:  python app.py   then open http://127.0.0.1:8765
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import socket
@@ -40,10 +41,10 @@ CHATS_FILE = DATA / "chats.json"
 KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.3"
+VERSION = "0.20.5"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
-# Admin tab can search by username / user ID once the studio goes online.
+# Admin tab can search by username / user ID once Persona goes online.
 # Single-user for now; do not add accounts until that feature is chosen.
 UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat",
                "static/index.html",
@@ -78,7 +79,7 @@ DEFAULT_CONFIG = {
     "keeper_folder": "",
     "quality_mode": "standard",
     "example_seeded": False,
-    "update_repo": "Cere-Tech/omnius-studio",
+    "update_repo": "Cere-Tech/Omnius-Persona",
     "auto_update_stable": False,
     "update_last_check_at": None,
     "chat_base_url": "",
@@ -283,6 +284,12 @@ def load_config():
             cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
+    # Rename migration (v0.20.4): Omnius Studio -> Omnius Persona.
+    # Existing installs keep finding updates: the old repo setting is
+    # rewritten to the new name (GitHub also redirects the old URL).
+    if str(cfg.get("update_repo") or "").strip().lower() in (
+            "cere-tech/omnius-studio", "cere-tech/omnius_studio"):
+        cfg["update_repo"] = "Cere-Tech/Omnius-Persona"
     return cfg
 
 
@@ -2068,9 +2075,11 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
     return workflow
 
 
-def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None):
+def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False):
     gen_started = time.time()
-    mode = state["mode"]
+    # force_sfw: reference sets are always SFW (they feed public-facing
+    # 3D fitting), whatever mode the studio is in.
+    mode = "sfw" if force_sfw else state["mode"]
     quality_name, quality_cfg = quality_preset(quality)
     # Anatomy guardrails on every generation (extra limbs are never the
     # intent). Hands-covering-face is only in the detailed-photos toggle
@@ -2982,7 +2991,8 @@ def generate_one(body, progress_callback=None):
                     width, height, f"{fmt}/{tier} {width}x{height}",
                     blend_items=blend_items, quality=quality_name,
                     crop_reference=crop_reference,
-                    hands_away=hands_away, pose=pose)
+                    hands_away=hands_away, pose=pose,
+                    force_sfw=bool(body.get("_force_sfw")))
     try:
         passes = int(body.get("auto_refine_passes", 0))
     except Exception:
@@ -3099,6 +3109,266 @@ def stop_continuous():
             continuous_state["stop_requested"] = True
         return dict(continuous_state)
 
+
+
+# --- Sculpt reference-set generator (v0.20.5) ---
+# Humanoit fitting wants aligned views nobody has lying around: front
+# full-body, side profile, back, face front, face profile — neutral
+# background, even light, fitted plain clothing. This queues those
+# shots sequentially (general batch queue: editable shot list, each
+# with its own instructions), identity-locked to the character's
+# portrait/reference with face-crop, SFW enforced server-side whatever
+# mode the studio is in (reference sets feed shareable 3D work).
+# Results are labeled in the gallery and copied to
+# data/reference_sets/<char>/<set>/ with a manifest + zip download
+# ready for Humanoit References import.
+REFERENCE_SETS = DATA / "reference_sets"
+REFSET_COMMON = ("plain neutral light-grey studio background, even soft "
+                 "diffused lighting, no shadows on background, fitted "
+                 "plain grey athletic clothing, fully clothed, bare "
+                 "feet, neutral relaxed expression, photorealistic, "
+                 "sharp focus, full subject in frame with margin")
+REFSET_NEGATIVE = ("busy background, props, furniture, dramatic "
+                   "lighting, harsh shadows, smiling, laughing, "
+                   "tilted head, cropped feet, cropped head, "
+                   "wide-angle distortion, fisheye")
+DEFAULT_REFERENCE_SHOTS = [
+    {"id": "front-full", "label": "Front full-body",
+     "format": "portrait",
+     "prompt": "full-body front view facing camera directly, standing "
+               "straight in A-pose, arms slightly away from body, "
+               "legs straight, head level, looking at camera"},
+    {"id": "side-full", "label": "Side profile full-body",
+     "format": "portrait",
+     "prompt": "full-body exact side profile view facing left, "
+               "standing straight, arms relaxed at sides, head level, "
+               "looking straight ahead"},
+    {"id": "back-full", "label": "Back full-body",
+     "format": "portrait",
+     "prompt": "full-body back view facing directly away from "
+               "camera, standing straight in A-pose, arms slightly "
+               "away from body, head level"},
+    {"id": "face-front", "label": "Face front close-up",
+     "format": "square",
+     "prompt": "head and shoulders close-up facing camera directly, "
+               "head level and straight, neutral expression, hair "
+               "pulled back from face, ears visible"},
+    {"id": "face-side", "label": "Face side profile",
+     "format": "square",
+     "prompt": "head and shoulders exact side profile facing left, "
+               "head level, neutral expression, hair pulled back "
+               "from face, ear visible"},
+]
+refset_state = {"running": False, "character_id": None, "set_id": None,
+                "total": 0, "done": 0, "current": None, "shots": [],
+                "error": None, "cancel_requested": False,
+                "started_at": None}
+refset_lock = threading.Lock()
+
+def character_description(char):
+    parts = []
+    age = char.get("age")
+    if age:
+        parts.append(f"fictional adult, age {age}")
+    for v in (char.get("presets") or {}).values():
+        if isinstance(v, dict) and v.get("prompt"):
+            parts.append(str(v["prompt"]))
+    for v in (char.get("spec") or {}).values():
+        if isinstance(v, str) and v.strip():
+            parts.append(v.strip())
+    return ", ".join(parts)
+
+def _refset_manifest(d):
+    mf = d / "manifest.json"
+    if not (d.is_dir() and mf.exists()):
+        return None
+    try:
+        m = json.loads(mf.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    shots = [s for s in (m.get("shots") or [])
+             if isinstance(s, dict) and s.get("file")
+             and (d / str(s["file"])).is_file()]
+    m["shots"] = shots
+    m["count"] = len(shots)
+    for s in shots:
+        s["image_url"] = ("/api/sculpt/reference-set/image?character_id="
+                          + urllib.parse.quote(str(m.get("character_id") or d.parent.name))
+                          + "&set_id=" + urllib.parse.quote(str(m.get("set_id") or d.name))
+                          + "&file=" + urllib.parse.quote(str(s["file"])))
+    m["thumbnail_url"] = shots[0]["image_url"] if shots else None
+    return m
+
+def list_reference_sets(char_id):
+    base = REFERENCE_SETS / char_id
+    out = []
+    if base.exists():
+        for d in sorted(base.iterdir(), reverse=True):
+            m = _refset_manifest(d)
+            if m:
+                out.append(m)
+    return out
+
+def list_all_reference_sets():
+    """Every character's reference sets, newest first (Sculpt cards)."""
+    out = []
+    if REFERENCE_SETS.exists():
+        for char_dir in REFERENCE_SETS.iterdir():
+            if char_dir.is_dir():
+                out.extend(list_reference_sets(char_dir.name))
+    out.sort(key=lambda m: m.get("created_at") or 0, reverse=True)
+    return out
+
+def reference_set_image(char_id, set_id, fname):
+    if not _ID_RE.match(char_id or "") or not re.match(
+            r"^[A-Za-z0-9_-]{1,40}$", set_id or "") or not re.match(
+            r"^[A-Za-z0-9._-]{1,80}$", fname or "") or ".." in fname:
+        raise ValueError("Invalid reference set image.")
+    f = REFERENCE_SETS / char_id / set_id / fname
+    if not f.is_file():
+        raise LookupError("reference set image not found")
+    return f.read_bytes()
+
+def _refset_loop(char, shots, strength, quality):
+    set_id = refset_state["set_id"]
+    out_dir = REFERENCE_SETS / char["id"] / set_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"set_id": set_id, "character_id": char["id"],
+                "character_name": char.get("name"),
+                "created_at": int(time.time()), "rating": "sfw",
+                "shots": []}
+    desc = character_description(char)
+    ref_id = char.get("reference_id") or char.get("default_portrait_id")
+    try:
+        for i, shot in enumerate(shots):
+            with refset_lock:
+                if refset_state["cancel_requested"]:
+                    break
+                refset_state["current"] = shot["label"]
+                refset_state["shots"][i]["status"] = "generating"
+            prompt = ", ".join(x for x in
+                               [desc, shot["prompt"], REFSET_COMMON] if x)
+            body = {"prompt": prompt, "negative": REFSET_NEGATIVE,
+                    "character": {"id": char["id"],
+                                  "name": char.get("name")},
+                    "reference_id": ref_id,
+                    "identity_strength": strength,
+                    "crop_identity_reference": True,
+                    "format": shot.get("format", "portrait"),
+                    "resolution": "large", "quality": quality,
+                    "_force_sfw": True}
+            item, _w = generate_one(body)
+            # Label in gallery + copy into the set folder.
+            items = load_gallery()
+            for it in items:
+                if it.get("id") == item.get("id"):
+                    it["reference_set_id"] = set_id
+                    it["reference_shot"] = shot["id"]
+                    it["reference_shot_label"] = shot["label"]
+            save_gallery(items)
+            fname = f"{shot['id']}.png"
+            src = IMAGES / item["file"]
+            if src.exists():
+                (out_dir / fname).write_bytes(src.read_bytes())
+            entry = {"id": shot["id"], "label": shot["label"],
+                     "file": fname, "gallery_id": item.get("id"),
+                     "prompt": shot["prompt"]}
+            manifest["shots"].append(entry)
+            (out_dir / "manifest.json").write_text(
+                json.dumps(manifest, indent=2), encoding="utf-8")
+            with refset_lock:
+                refset_state["done"] += 1
+                refset_state["shots"][i]["status"] = "done"
+                refset_state["shots"][i]["file"] = fname
+    except Exception as e:
+        with refset_lock:
+            refset_state["error"] = str(e)
+            for sh in refset_state["shots"]:
+                if sh["status"] == "generating":
+                    sh["status"] = "error"
+    finally:
+        with refset_lock:
+            refset_state["running"] = False
+            refset_state["current"] = None
+            refset_state["cancel_requested"] = False
+
+def start_reference_set(body):
+    char_id = str(body.get("character_id") or "")
+    char = next((c for c in load_characters()
+                 if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    ref_id = char.get("reference_id") or char.get("default_portrait_id")
+    if ref_id:
+        ref = next((i for i in load_gallery()
+                    if i.get("id") == ref_id), None)
+        if ref and ref.get("rating") != "sfw":
+            raise ValueError(
+                "Reference sets are always SFW, but this character's "
+                "identity reference is adult-flagged. Set an SFW "
+                "portrait/reference first, then generate the set.")
+    shots_in = body.get("shots") or DEFAULT_REFERENCE_SHOTS
+    shots = []
+    for sh in shots_in[:12]:
+        if not isinstance(sh, dict) or sh.get("enabled") is False:
+            continue
+        label = str(sh.get("label") or "Shot")[:80]
+        prompt = str(sh.get("prompt") or "").strip()[:1000]
+        if not prompt:
+            continue
+        sid = re.sub(r"[^A-Za-z0-9_-]+", "-",
+                     str(sh.get("id") or label)).strip("-")[:40] or "shot"
+        fmt = sh.get("format") if sh.get("format") in (
+            "portrait", "square", "landscape") else "portrait"
+        shots.append({"id": sid, "label": label, "prompt": prompt,
+                      "format": fmt})
+    if not shots:
+        raise ValueError("Enable at least one shot with instructions.")
+    try:
+        strength = max(0.0, min(1.5, float(
+            body.get("identity_strength", 0.8))))
+    except Exception:
+        strength = 0.8
+    quality = quality_preset(body.get("quality"))[0]
+    with refset_lock:
+        if refset_state["running"]:
+            raise RuntimeError("A reference set is already generating. "
+                               "Cancel it or wait for it to finish.")
+        if continuous_state.get("running"):
+            raise RuntimeError("Continuous generation is running; "
+                               "stop it before queueing a reference set.")
+        set_id = time.strftime("%Y%m%d-%H%M%S")
+        refset_state.update({
+            "running": True, "character_id": char_id, "set_id": set_id,
+            "total": len(shots), "done": 0, "current": None,
+            "shots": [{"id": s["id"], "label": s["label"],
+                       "status": "queued"} for s in shots],
+            "error": None, "cancel_requested": False,
+            "started_at": int(time.time())})
+    threading.Thread(target=_refset_loop,
+                     args=(char, shots, strength, quality),
+                     daemon=True).start()
+    return dict(refset_state)
+
+def cancel_reference_set():
+    with refset_lock:
+        if refset_state["running"]:
+            refset_state["cancel_requested"] = True
+        return dict(refset_state)
+
+def reference_set_zip(char_id, set_id):
+    if not _ID_RE.match(char_id) or not re.match(
+            r"^[A-Za-z0-9_-]{1,40}$", set_id or ""):
+        raise ValueError("Invalid reference set.")
+    d = REFERENCE_SETS / char_id / set_id
+    if not d.exists():
+        raise LookupError("reference set not found")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(d.iterdir()):
+            if f.is_file():
+                z.write(f, arcname=f.name)
+    return buf.getvalue()
 
 
 # --- Example character seeding (v0.18.8) ---
@@ -3226,7 +3496,7 @@ def incoming_update_version(blob):
     if not m or not parse_version(m.group(1)):
         raise ValueError("Could not find a version number in that update "
                          "file, so it was not installed. Pick a release zip "
-                         "named like local-photoreal-prototype-v0.19.3.zip.")
+                         "named like omnius-persona-v0.20.4.zip (older omnius-studio-v...zip files are accepted too).")
     return m.group(1)
 
 def install_update_zip(blob, confirm=False):
@@ -3281,7 +3551,8 @@ def install_update_zip(blob, confirm=False):
 
 
 # --- GitHub update checking (v0.19.8) ---
-# Releases live on GitHub (default Cere-Tech/omnius-studio). The studio
+# Releases live on GitHub (default Cere-Tech/Omnius-Persona,
+# formerly Omnius-Studio; old settings migrate in load_config). Persona
 # checks the latest release, offers it via the version badge + Admin
 # panel, verifies sha256 when the release provides one, and installs
 # through the same install_update_zip flow as a manual zip. Automatic
@@ -3297,13 +3568,13 @@ def validate_update_repo(raw):
     repo = str(raw or "").strip().strip("/")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Update repository must look like owner/name, "
-                         "for example Cere-Tech/omnius-studio.")
+                         "for example Cere-Tech/Omnius-Persona.")
     return repo
 
 def _github_fetch(url, timeout=10):
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"Omnius-Studio/{VERSION}"})
+        "User-Agent": f"Omnius-Persona/{VERSION}"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -3330,7 +3601,7 @@ def parse_github_release(release):
     if not parse_version(tag):
         raise ValueError("Latest GitHub release has no usable version tag.")
     asset = next((a for a in release.get("assets") or []
-                  if re.fullmatch(r"omnius-studio-v[\d.]+\.zip",
+                  if re.fullmatch(r"omnius-(?:persona|studio)-v[\d.]+\.zip",
                                   a.get("name") or "")), None)
     return {"latest_version": tag,
             "prerelease": bool(release.get("prerelease")),
@@ -3343,7 +3614,7 @@ def parse_github_release(release):
 
 def update_payload():
     return {"current_version": VERSION,
-            "repo": CONFIG.get("update_repo") or "Cere-Tech/omnius-studio",
+            "repo": CONFIG.get("update_repo") or "Cere-Tech/Omnius-Persona",
             "auto_update_stable": bool(CONFIG.get("auto_update_stable")),
             **{k: update_state[k] for k in
                ("checked_at", "available", "latest_version", "prerelease",
@@ -3404,7 +3675,7 @@ def install_latest_update(confirm=False, automatic=False):
                          "deferred": False})
     return {**update_payload(), "updated": updated, "backup": backup,
             "checksum_verified": bool(expected),
-            "message": f"Omnius Studio v{payload['latest_version']} "
+            "message": f"Omnius Persona v{payload['latest_version']} "
                        "installed. Restart the dashboard (Admin → Update "
                        "UI / restart dashboard) to run it. Characters, "
                        "gallery, and settings were preserved."}
@@ -3494,8 +3765,45 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/progress":
             payload = dict(progress_state)
             payload["continuous"] = dict(continuous_state)
+            payload["reference_set"] = dict(refset_state)
             self.send_json(payload)
             return
+        if path == "/api/sculpt/reference-set":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            cid = qs.get("character_id", [""])[0]
+            self.send_json({"default_shots": DEFAULT_REFERENCE_SHOTS,
+                            "sets": list_reference_sets(cid) if _ID_RE.match(cid or "") else [],
+                            "all_sets": list_all_reference_sets(),
+                            "state": dict(refset_state)}); return
+        if path == "/api/sculpt/reference-set/image":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                blob = reference_set_image(qs.get("character_id", [""])[0],
+                                           qs.get("set_id", [""])[0],
+                                           qs.get("file", [""])[0])
+            except LookupError:
+                self.send_json({"error": "reference set image not found"}, code=404); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers(); self.wfile.write(blob); return
+        if path == "/api/sculpt/reference-set/download":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                blob = reference_set_zip(qs.get("character_id", [""])[0],
+                                         qs.get("set_id", [""])[0])
+            except LookupError:
+                self.send_json({"error": "reference set not found"}, code=404); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="reference-set.zip"')
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers(); self.wfile.write(blob); return
         m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/models$", path)
         if m:
             if not character_exists(m.group(1)):
@@ -4137,6 +4445,23 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self.send_json({"error": str(e)}, code=400)
             return
+        if path == "/api/sculpt/reference-set/start":
+            try:
+                result = start_reference_set(body)
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404); return
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, code=409); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            result["message"] = "Reference set queued: shots generate one at a time."
+            self.send_json(result); return
+        if path == "/api/sculpt/reference-set/cancel":
+            result = cancel_reference_set()
+            result["message"] = ("Cancelling after the current shot finishes."
+                                 if result["running"] else
+                                 "No reference set is generating.")
+            self.send_json(result); return
         if path == "/api/generate/stop":
             result = stop_continuous()
             result["message"] = ("Stopping continuous generation after the "

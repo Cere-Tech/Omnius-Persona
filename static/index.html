@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Omnius Studio</title>
+<title>Omnius Persona</title>
 <style>
   :root{color-scheme:dark;--bg:#14161c;--card:#1d2029;--line:#303544;--txt:#eef0f6;--mut:#9aa3b8;--acc:#8b7cf6;--sfw:#3fae7a}
   *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
@@ -96,14 +96,21 @@
   .chatConvList{display:flex;flex-direction:column;gap:6px;margin-top:8px}
   .chatConvList button{text-align:left}
   .chatConvList button.active{outline:2px solid var(--acc)}
+  #rightChat .chatMsgs{max-height:62vh} #rightChat .chatMsg{max-width:78%}
+  .refSetGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  .refSetCard{background:#12141a;border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer;text-align:left}
+  .refSetCard:hover{outline:2px solid var(--acc)} .refSetCard img{width:100%;height:230px;object-fit:cover;border-radius:7px;display:block}
+  .refSetCard .noPortrait{height:230px;display:flex;align-items:center;justify-content:center;color:var(--mut);background:#1a1d27;border-radius:7px}
+  .refSetGallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  .refSetGallery figure img{height:300px}
 </style>
 </head>
 <body>
 <header>
-  <div><h1 id="title">Omnius Studio</h1><div class="mut" id="subtitle">Local photoreal prototype · Alt+S or ` switches SFW</div></div>
-  <div class="row" style="flex:0 0 auto;align-items:center"><span class="mut" id="engineMini" title="Image engine state">Engine: checking…</span><button class="versionBadge" id="versionBadge" title="Omnius Studio version"><span id="versionBadgeText">v…</span><span class="updateAlert" id="updateAlert" aria-hidden="true">&lt;!&gt;</span></button><button class="secondary" id="engineToggleBtn" title="Image engine: Local (this laptop). Click to switch to Remote (rented box)." aria-pressed="false">Local Enabled</button><button id="modeBtn">Switch to SFW</button></div>
+  <div><h1 id="title">Omnius Persona</h1><div class="mut" id="subtitle">Local photoreal prototype · Alt+S or ` switches SFW</div></div>
+  <div class="row" style="flex:0 0 auto;align-items:center"><span class="mut" id="engineMini" title="Image engine state">Engine: checking…</span><button class="versionBadge" id="versionBadge" title="Omnius Persona version"><span id="versionBadgeText">v…</span><span class="updateAlert" id="updateAlert" aria-hidden="true">&lt;!&gt;</span></button><button class="secondary" id="engineToggleBtn" title="Image engine: Local (this laptop). Click to switch to Remote (rented box)." aria-pressed="false">Local Enabled</button><button id="modeBtn">Switch to SFW</button></div>
 </header>
-<nav class="topNav" aria-label="Studio sections">
+<nav class="topNav" aria-label="Persona sections">
   <button id="nav-characters" onclick="setSection('characters')">Characters</button>
   <button id="nav-chat" onclick="setSection('chat')">Chat</button>
   <button id="nav-generate" onclick="setSection('generate')">Generate</button>
@@ -112,7 +119,7 @@
   <button id="nav-upload" onclick="setSection('upload')">Upload</button>
   <button id="nav-admin" onclick="setSection('admin')">Admin</button>
 </nav>
-<div id="statusBar"><div id="status" class="mut">Loading studio…</div>
+<div id="statusBar"><div id="status" class="mut">Loading Persona…</div>
 <div id="versionBanner" style="display:none;margin-top:8px;background:#4a2c2c;border:1px solid #c0504d;border-radius:9px;padding:10px 12px;font-size:14px;line-height:1.5"></div></div>
 <div id="updateToast" role="status" aria-live="polite"></div>
 <main>
@@ -163,6 +170,7 @@
     <div class="section" id="section-chat">
       <h2>Chat</h2>
       <p class="mut">Talk with a character. Her personality, backstory, likes/dislikes, and knowledge files shape the replies. Conversations are saved on this computer (<code>data/chats.json</code>) and survive updates; exporting chats inside character bundles arrives with package v2. Characters are fictional adults, 21+. SFW mode keeps chat safe-for-work server-side and hides adult-mode conversations.</p>
+      <p class="mut" id="chatLayoutHint">Pick a character from the cards on the right (Continue Chat / Start New Chat), or choose below. Once a chat starts, the conversation moves to the wide right side; <b>Exit chat</b> brings the character cards back.</p>
       <label>Character</label>
       <select id="chatCharacter"></select>
       <label>Conversations</label>
@@ -172,24 +180,17 @@
         <button class="secondary" id="chatDeleteBtn">Delete</button>
       </div>
       <div class="chatConvList" id="chatConvList"></div>
+      <div class="row" style="margin-top:10px"><button class="secondary" id="chatExitBtn" style="display:none">Exit chat</button></div>
+      <div id="chatPaneSlotLeft">
+      <div id="chatConversationPane">
       <div class="chatMsgs" id="chatMsgs"><p class="mut">Pick a character, then Continue Chat or Start New Chat.</p></div>
       <p class="mut" id="chatTyping" style="display:none"></p>
       <label>Message</label>
       <textarea id="chatInput" style="min-height:64px" placeholder="Type a message… (Enter sends, Shift+Enter for a new line)"></textarea>
       <button id="chatSendBtn" style="width:100%;margin-top:8px;padding:13px;font-size:15px">Send</button>
-      <h3>Chat model settings</h3>
-      <p class="mut" id="chatSetupNote">No chat model configured yet — replies are a clearly labeled demo echo. Point the studio at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.</p>
-      <label>Base URL</label>
-      <input id="chatBaseUrl" placeholder="http://127.0.0.1:11434/v1">
-      <label>Model</label>
-      <input id="chatModel" placeholder="model name, e.g. llama3.1">
-      <label>API key (only if your endpoint needs one; stored in config.json, never shown again)</label>
-      <input id="chatApiKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key">
-      <div class="row" style="margin-top:8px">
-        <button class="secondary" id="chatSettingsSave">Save chat settings</button>
-        <button class="secondary" id="chatKeyClear">Clear saved API key</button>
       </div>
-      <p class="mut" id="chatSettingsStatus"></p>
+      </div>
+      <p class="mut">Chat model settings (endpoint, model, API key) live in <b>Admin</b>, just above the remote balance / Usage &amp; rates section. Until a model is configured there, replies are a clearly labeled demo echo.</p>
       <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
     </div>
     <div class="section" id="section-generate">
@@ -290,6 +291,17 @@
       <div id="sculptModelList" style="margin-top:10px"></div>
       <canvas id="sculptCanvas" width="640" height="480" style="width:100%;max-width:640px;background:#0d0f14;border:1px solid var(--line);border-radius:10px;margin-top:10px;touch-action:none"></canvas>
       <p class="mut" id="sculptViewerNote">Drag to orbit, scroll to zoom. Built-in offline viewer (no downloads): shows mesh shape with simple shading; textures/animation arrive in a later version.</p>
+      <h3>Reference set for Humanoit fitting</h3>
+      <p class="mut">Humanoit's <b>References → Photos → Auto Align</b> wants aligned views nobody has lying around. This queues them: front full-body, side profile, back, face front, face profile — neutral background, even light, fitted plain clothing, identity locked to her portrait (face-cropped). <b>Always SFW</b>, whatever mode you're in, because reference sets feed shareable 3D work. Shots generate one at a time; edit any instructions, untick any shot. Results are labeled in the gallery and saved as a set you can download as one zip for Humanoit.</p>
+      <div id="refsetShots"></div>
+      <div class="row" style="align-items:end">
+        <div><label>Identity strength %</label><input type="number" id="refsetStrength" value="80" min="0" max="150" style="width:90px"></div>
+        <div><label>Quality</label><select id="refsetQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="max">Max</option></select></div>
+        <button id="refsetStartBtn">Generate reference set</button>
+        <button class="secondary" id="refsetCancelBtn" disabled>Cancel queue</button>
+      </div>
+      <p class="mut" id="refsetStatus"></p>
+      <div id="refsetSets"></div>
       <h3>Recipe bundle (package v2, planned)</h3>
       <p class="mut">Shared bundles will strip restricted publisher mesh/rig parts and carry the <b>recipe</b> instead — control values, measurements, hair/garment patterns, textures, references, Humanoit version — plus a clean-stack (MPFB CC0) GLB for instant viewing. On import, “Rebuild in Humanoit” restores the original locally. See the portable format spec.</p>
       <div class="row">
@@ -389,7 +401,7 @@
     <div class="section" id="section-admin">
       <div id="searchSlot-admin"></div>
       <h2>Admin</h2>
-      <p class="mut">User lookup at the top — results and account details open on the right. Order: check/download updates, manual Update, Update UI, engine controls, GitHub repository, keeper folder, then costs.</p>
+      <p class="mut">User lookup at the top — results and account details open on the right. Order: check/download updates, manual Update, Update UI, engine controls, GitHub repository, keeper folder, chat model settings, then costs (remote balance + Usage &amp; rates).</p>
       <label>Check for updates</label>
       <div class="row" style="margin-top:6px">
         <button class="secondary" id="updateCheckBtn">Check for updates</button>
@@ -397,7 +409,7 @@
       </div>
       <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="autoUpdateStable" style="width:auto"> Automatically update to stable versions</label>
       <div class="spec" id="updateStatus">Not checked yet this session.</div>
-      <p class="mut">Checks GitHub Releases for a newer <b>omnius-studio-v…zip</b>, verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. A popup shows progress, confirms the new version, and refreshes the UI for you. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until the studio is idle.</p>
+      <p class="mut">Checks GitHub Releases for a newer <b>omnius-persona-v…zip</b> (older omnius-studio-v…zip accepted too), verifies its sha256 checksum when the release provides one, and installs through the same safe updater as a manual zip. A popup shows progress, confirms the new version, and refreshes the UI for you. Automatic updates are off unless you tick the box, install stable releases only, and <b>never interrupt generation or Continuous</b> — they wait until Persona is idle.</p>
       <label>Prototype update</label>
       <div class="row"><button class="secondary" id="updateBtn" title="Install a prototype update zip without touching your gallery or settings">Update</button></div>
       <input type="file" id="updateFile" accept=".zip,application/zip" hidden>
@@ -433,14 +445,27 @@
     <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> is above these engine controls.</p>
     <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
       <label>GitHub repository</label>
-      <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/omnius-studio" autocomplete="off" spellcheck="false" style="flex:1">
+      <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/Omnius-Persona" autocomplete="off" spellcheck="false" style="flex:1">
       <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
-      <p class="mut">Where Check for updates looks for releases. Default is the official Omnius Studio repository.</p>
+      <p class="mut">Where Check for updates looks for releases. Default is the official Omnius Persona repository (formerly Omnius Studio; old settings migrate automatically).</p>
       <label>Keeper folder (on this computer)</label>
       <div class="row"><input id="keeperFolder" type="text" placeholder="e.g. C:\Users\You\Documents\CharacterKeepers" autocomplete="off" spellcheck="false" style="flex:1">
       <button class="secondary" id="keeperSave" style="flex:0 0 auto">Save keeper folder</button></div>
       <p class="mut">Where keeper images get <b>copied</b> to (originals stay in the gallery, untouched). The folder is created on first use if it doesn't exist. Then tick images in the gallery and press “Copy selected to keeper folder”, or use “Copy to keepers” on a single image. Tip: point it somewhere that gets backed up (Documents, a synced folder, a second drive) so keepers survive this laptop.</p>
       <p class="mut">SFW switch is in the upper-right corner (Alt+S or backtick also switches). Returning to adult mode requires your PIN (change the default in config.json; never share the new one). SFW mode is enforced by the server: NSFW images, portraits, references, and exports are hidden/refused.</p>
+    <label>Chat model settings</label>
+      <p class="mut" id="chatSetupNote">No chat model configured yet — replies are a clearly labeled demo echo. Point Persona at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.</p>
+      <label>Base URL</label>
+      <input id="chatBaseUrl" placeholder="http://127.0.0.1:11434/v1">
+      <label>Model</label>
+      <input id="chatModel" placeholder="model name, e.g. llama3.1">
+      <label>API key (only if your endpoint needs one; stored in config.json, never shown again)</label>
+      <input id="chatApiKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key">
+      <div class="row" style="margin-top:8px">
+        <button class="secondary" id="chatSettingsSave">Save chat settings</button>
+        <button class="secondary" id="chatKeyClear">Clear saved API key</button>
+      </div>
+      <p class="mut" id="chatSettingsStatus"></p>
     <label>Remote balance tracker (estimate)</label>
     <div class="row">
       <input id="remoteBalanceInput" type="number" min="0" step="0.01" placeholder="Current balance $, e.g. 25" style="flex:1">
@@ -473,6 +498,27 @@
     <p class="mut"><b>Load character</b> makes her the active character and jumps to Generate. Select highlights her for the actions at top-left; Edit for quick changes; Export her portable bundle; Delete her record (gallery images stay).</p>
     <div id="charSearchResults" class="searchResultsPanel"></div>
     <div class="charGrid" id="charList"><p class="mut">Loading characters…</p></div>
+  </section>
+  <section class="card" id="rightSculpt" style="display:none">
+    <div id="sculptRightDefault">
+      <h2 style="margin-top:0;font-size:16px">Your characters</h2>
+      <p class="mut">Pick a character to sculpt for. Her reference sets are underneath — click a set to view just those images.</p>
+      <div class="charGrid" id="sculptCharCards"><p class="mut">Loading characters…</p></div>
+      <h3 style="margin:18px 0 4px">Reference sets</h3>
+      <p class="mut">All reference sets across your characters, newest first.</p>
+      <div class="refSetGrid" id="sculptRefSetCards"><p class="mut">Loading reference sets…</p></div>
+    </div>
+    <div id="sculptSetGalleryView" style="display:none">
+      <div class="row" style="align-items:center"><h2 style="margin:0;font-size:16px;flex:1" id="sculptSetGalleryTitle">Reference set</h2><button class="secondary" id="sculptSetExitBtn" style="flex:0 0 auto">Exit</button></div>
+      <p class="mut" id="sculptSetGalleryMeta"></p>
+      <div class="row" style="margin-bottom:12px"><a id="sculptSetDownload" href="#"><button type="button">Download zip for Humanoit</button></a></div>
+      <div class="refSetGallery" id="sculptSetGallery"></div>
+    </div>
+  </section>
+  <section class="card" id="rightChat" style="display:none">
+    <div class="row" style="align-items:center"><h2 style="margin:0;font-size:16px;flex:1" id="rightChatTitle">Chat</h2><button class="secondary" id="chatExitBtnRight" style="flex:0 0 auto">Exit chat</button></div>
+    <p class="mut">Full conversation, wide view. Switch conversations in the list on the left; Exit chat returns to the character cards. Nothing is deleted by exiting.</p>
+    <div id="chatPaneSlotRight"></div>
   </section>
   <section class="card" id="rightGallery" style="display:none">
     <h2 style="margin-top:0;font-size:16px">Gallery <span class="badge" id="modeBadge">adult</span></h2>
@@ -586,7 +632,7 @@ let remoteBalance = null; // last balance payload from server + fetchedAt, for l
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.3";
+const PAGE_VERSION = "0.20.5";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -595,12 +641,16 @@ let rightOverride = null; // "gallery" | "characters" | null (search browsing)
 function applyRightPanel(){
   let panel = "gallery";
   if(currentSection==="admin") panel = "admin";
-  else if(currentSection==="characters" || currentSection==="chat") panel = "characters";
+  else if(currentSection==="characters") panel = "characters";
+  else if(currentSection==="chat") panel = chatActive ? "chat" : "characters";
+  else if(currentSection==="sculpt") panel = "sculpt";
   else if(currentSection==="edit" && editMode==="character") panel = "characters";
   if(rightOverride && currentSection!=="admin") panel = rightOverride;
   $("rightCharacters").style.display = panel==="characters" ? "" : "none";
   $("rightGallery").style.display = panel==="gallery" ? "" : "none";
   $("rightAdmin").style.display = panel==="admin" ? "" : "none";
+  const rc=$("rightChat"); if(rc) rc.style.display = panel==="chat" ? "" : "none";
+  const rs=$("rightSculpt"); if(rs) rs.style.display = panel==="sculpt" ? "" : "none";
 }
 function placeUserSearch(name){
   // One shared search component (single set of IDs) moved to the top of
@@ -619,7 +669,7 @@ function setSection(name){
   placeUserSearch(name);
   applyRightPanel();
   if(name==="chat") refreshChat();
-  if(name==="sculpt") refreshSculpt();
+  if(name==="sculpt"){ exitSculptSet(); refreshSculpt(); }
   if(name==="upload" && currentTab!=="uploads"){ currentTab="uploads"; currentPage=1; refreshGallery(); }
   if(name==="admin") adminSearch();
 }
@@ -636,8 +686,22 @@ setSection("characters");
 
 
 // ---- Chat tab (v0.20.3): conversations per character ----
-let chatCharacterId = null, chatConversationId = null, chatConversations = [], chatMessages = [], chatSettings = null;
+let chatCharacterId = null, chatConversationId = null, chatConversations = [], chatMessages = [], chatSettings = null, chatActive = false;
 function chatCharacter(){ return characters.find(c=>c.id===chatCharacterId) || null; }
+function applyChatLayout(){
+  const pane=$("chatConversationPane"); if(!pane) return;
+  const slot = chatActive ? $("chatPaneSlotRight") : $("chatPaneSlotLeft");
+  if(slot && pane.parentNode!==slot) slot.appendChild(pane);
+  const c=chatCharacter();
+  const title=$("rightChatTitle"); if(title) title.textContent = c ? ("Chat with "+c.name) : "Chat";
+  const ex=$("chatExitBtn"); if(ex) ex.style.display = chatActive ? "" : "none";
+  applyRightPanel();
+}
+function enterChatLayout(){ chatActive=true; applyChatLayout(); }
+function exitChat(){
+  chatActive=false; applyChatLayout();
+  $("status").textContent = "Exited chat — character cards are back on the right. Your conversations are saved.";
+}
 async function loadChatSettings(){
   try{
     chatSettings = await api("/api/chat/settings");
@@ -647,7 +711,7 @@ async function loadChatSettings(){
     $("chatApiKey").placeholder = chatSettings.has_api_key ? "API key saved — leave blank to keep it" : "leave blank if your endpoint needs no key";
     $("chatSetupNote").innerHTML = chatSettings.configured
       ? `Chat model configured: <b>${esc(chatSettings.model)}</b> at <code>${esc(chatSettings.base_url)}</code>${chatSettings.has_api_key ? " (API key saved)" : ""}. Replies come from that endpoint; personality, backstory, and knowledge files are sent as context.`
-      : `No chat model configured yet — replies are a clearly labeled demo echo. Point the studio at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.`;
+      : `No chat model configured yet — replies are a clearly labeled demo echo. Point Persona at any OpenAI-compatible endpoint: <b>Ollama</b> <code>http://127.0.0.1:11434/v1</code>, <b>LM Studio</b> <code>http://127.0.0.1:1234/v1</code>, or a rented/remote server. Local endpoints keep chat private and free; remote ones may cost per message at their rates.`;
   }catch(e){ $("chatSettingsStatus").textContent = "Could not load chat settings: " + e.message; }
 }
 async function refreshChat(){
@@ -659,6 +723,7 @@ async function refreshChat(){
   else { chatCharacterId = sel.value || (characters[0]||{}).id || null; if(chatCharacterId) sel.value = chatCharacterId; }
   await loadChatSettings();
   await loadConversations();
+  applyChatLayout();
 }
 async function loadConversations(keepId){
   const box = $("chatConvList");
@@ -688,7 +753,7 @@ async function loadConversation(id){
   }catch(e){ chatMessages = []; $("status").textContent = "Could not open conversation: " + e.message; }
   renderConvList(); renderChatMessages();
 }
-async function switchConversation(id){ await loadConversation(id); }
+async function switchConversation(id){ await loadConversation(id); enterChatLayout(); }
 function renderChatMessages(){
   const box = $("chatMsgs"); const c = chatCharacter();
   if(!chatConversationId){
@@ -706,6 +771,7 @@ async function openChat(charId, how){
   await refreshChat();
   if(how === "new") await startNewChat();
   else if(!chatConversationId) await startNewChat();
+  enterChatLayout();
   const c = chatCharacter();
   $("status").textContent = c ? `Chatting with ${c.name}.` : "Chat opened.";
   $("chatInput").focus();
@@ -716,6 +782,7 @@ async function startNewChat(){
     const d = await api(`/api/characters/${chatCharacterId}/chats`, {method:"POST", body:JSON.stringify({})});
     chatConversationId = d.conversation.id; chatMessages = [];
     await loadConversations(chatConversationId);
+    enterChatLayout();
   }catch(e){ $("status").textContent = "Could not start chat: " + e.message; }
 }
 async function sendChat(){
@@ -723,6 +790,7 @@ async function sendChat(){
   if(!text) return;
   if(!chatConversationId) await startNewChat();
   if(!chatConversationId) return;
+  enterChatLayout();
   const c = chatCharacter();
   chatMessages.push({role:"user", content:text});
   $("chatInput").value = ""; renderChatMessages();
@@ -758,6 +826,7 @@ async function deleteChat(){
     await api(`/api/chats/${chatConversationId}/delete`, {method:"POST", body:JSON.stringify({})});
     chatConversationId = null; chatMessages = [];
     await loadConversations();
+    if(!chatConversationId){ chatActive=false; applyChatLayout(); }
     $("status").textContent = "Conversation deleted.";
   }catch(e){ $("status").textContent = "Delete failed: " + e.message; }
 }
@@ -773,24 +842,77 @@ async function saveChatSettings(clearKey){
   }catch(e){ $("chatSettingsStatus").textContent = "Could not save chat settings: " + e.message; }
 }
 function wireChat(){
-  $("chatCharacter").addEventListener("change", async e=>{ chatCharacterId = e.target.value || null; chatConversationId = null; chatMessages=[]; await loadConversations(); });
+  $("chatCharacter").addEventListener("change", async e=>{ chatCharacterId = e.target.value || null; chatConversationId = null; chatMessages=[]; chatActive=false; await loadConversations(); applyChatLayout(); });
   $("chatNewBtn").addEventListener("click", startNewChat);
   $("chatRenameBtn").addEventListener("click", renameChat);
   $("chatDeleteBtn").addEventListener("click", deleteChat);
   $("chatSendBtn").addEventListener("click", sendChat);
+  $("chatExitBtn").addEventListener("click", exitChat);
+  $("chatExitBtnRight").addEventListener("click", exitChat);
   $("chatInput").addEventListener("keydown", e=>{ if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); sendChat(); } });
   $("chatSettingsSave").addEventListener("click", ()=>saveChatSettings(false));
   $("chatKeyClear").addEventListener("click", ()=>saveChatSettings(true));
 }
 
 // ---- Sculpt tab (v0.20.2): GLB import + minimal offline WebGL viewer ----
+let sculptAllSets = [], sculptOpenSet = null;
 let sculptModels = [], sculptMeshes = [], sculptYaw = 0.6, sculptPitch = 0.25, sculptDist = 3.2, sculptCenter=[0,0,0], sculptScale=1;
+function renderSculptRight(){
+  const cc=$("sculptCharCards"); if(cc){
+    const selId=$("sculptCharacter") ? $("sculptCharacter").value : "";
+    cc.innerHTML = characters.length ? characters.map(c=>`
+      <div class="charCard ${c.id===selId?"selected":""}" onclick="selectSculptCharacter('${c.id}')" title="Sculpt for ${esc(c.name)}">
+        ${c.portrait_file ? `<img src="/images/${esc(c.portrait_file)}" alt="">` : `<div class="noPortrait">${c.portrait_hidden ? "Portrait hidden in SFW mode" : "No portrait yet"}</div>`}
+        <div class="charName">${esc(c.name)}</div>
+        <div class="mut">${c.age?c.age+" · ":""}${c.id===selId?"selected for Sculpt":"click to select"}</div>
+      </div>`).join("") : `<p class="mut">No saved characters yet.</p>`;
+  }
+  const box=$("sculptRefSetCards"); if(box){
+    box.innerHTML = sculptAllSets.length ? sculptAllSets.map((st,i)=>{
+      const when = st.created_at ? new Date(st.created_at*1000).toLocaleString() : esc(st.set_id);
+      const n = st.count ?? (st.shots||[]).length;
+      return `<div class="refSetCard" onclick="openSculptSet(${i})" title="View this reference set">
+        ${st.thumbnail_url ? `<img src="${esc(st.thumbnail_url)}" alt="">` : `<div class="noPortrait">No images yet</div>`}
+        <div class="charName">${esc(st.character_name||"Character")} — reference set</div>
+        <div class="mut">${esc(when)} · ${n} image${n===1?"":"s"}</div>
+        <div class="mut">${(st.shots||[]).map(x=>esc(x.label)).join(", ")}</div>
+      </div>`;}).join("")
+      : `<p class="mut">No reference sets yet. Generate one on the left and it will appear here as a card.</p>`;
+  }
+}
+async function selectSculptCharacter(id){
+  const sel=$("sculptCharacter"); if(sel) sel.value=id;
+  renderSculptRight(); await loadSculptModels(); await loadRefSet();
+}
+function openSculptSet(i){
+  const st=sculptAllSets[i]; if(!st) return;
+  sculptOpenSet=st;
+  $("sculptRightDefault").style.display="none";
+  $("sculptSetGalleryView").style.display="";
+  const when = st.created_at ? new Date(st.created_at*1000).toLocaleString() : st.set_id;
+  const n = st.count ?? (st.shots||[]).length;
+  $("sculptSetGalleryTitle").textContent = `${st.character_name||"Character"} — reference set`;
+  $("sculptSetGalleryMeta").textContent = `${when} · ${n} image${n===1?"":"s"} · SFW fitting views for Humanoit References. Exit returns to characters + reference-set cards.`;
+  $("sculptSetDownload").href = `/api/sculpt/reference-set/download?character_id=${encodeURIComponent(st.character_id)}&set_id=${encodeURIComponent(st.set_id)}`;
+  $("sculptSetGallery").innerHTML = (st.shots||[]).length ? st.shots.map(sh=>`
+    <figure><img src="${esc(sh.image_url||"")}" alt="${esc(sh.label)}"><figcaption><b>${esc(sh.label)}</b><br>${esc(sh.file||"")}</figcaption></figure>`).join("")
+    : `<p class="mut">This set has no finished images yet.</p>`;
+  $("rightSculpt").scrollIntoView({behavior:"smooth", block:"start"});
+}
+function exitSculptSet(){
+  sculptOpenSet=null;
+  const d=$("sculptRightDefault"), g=$("sculptSetGalleryView");
+  if(d) d.style.display=""; if(g) g.style.display="none";
+  renderSculptRight();
+}
 async function refreshSculpt(){
   const sel = $("sculptCharacter"); if(!sel) return;
   const cur = sel.value || loadedCharacterId || "";
   sel.innerHTML = characters.length ? characters.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("") : `<option value="">No saved characters yet</option>`;
   if(cur && characters.some(c=>c.id===cur)) sel.value = cur;
+  renderSculptRight();
   await loadSculptModels();
+  await loadRefSet();
 }
 async function loadSculptModels(){
   const id = $("sculptCharacter").value; const box = $("sculptModelList");
@@ -900,10 +1022,85 @@ function drawSculpt(){
     } else gl.drawArrays(gl.TRIANGLES, 0, mesh.pos.length/3);
   });
 }
+
+// ---- Reference-set queue (v0.20.5) ----
+let refsetPoll = null;
+async function loadRefSet(){
+  const id=$("sculptCharacter").value; const box=$("refsetShots"); if(!box) return;
+  try{
+    const r=await fetch(`/api/sculpt/reference-set?character_id=${encodeURIComponent(id)}`);
+    const d=await r.json();
+    if(!box.dataset.loaded){
+      box.innerHTML=(d.default_shots||[]).map((sh,i)=>`<div style="margin:6px 0"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="refsetOn${i}" checked> <b>${esc(sh.label)}</b></label><textarea id="refsetPrompt${i}" rows="2" style="width:100%">${esc(sh.prompt)}</textarea><input type="hidden" id="refsetId${i}" value="${esc(sh.id)}"><input type="hidden" id="refsetLabel${i}" value="${esc(sh.label)}"><input type="hidden" id="refsetFormat${i}" value="${esc(sh.format)}"></div>`).join("");
+      box.dataset.loaded="1"; box.dataset.count=(d.default_shots||[]).length;
+    }
+    sculptAllSets = d.all_sets || []; renderSculptRight();
+    renderRefSetSets(id, d.sets||[]);
+    renderRefSetState(d.state);
+  }catch(e){ $("refsetStatus").textContent="Reference set: "+e.message; }
+}
+function renderRefSetSets(id, sets){
+  const box=$("refsetSets"); if(!box) return;
+  box.innerHTML=sets.length?sets.map(st=>`<div class="row" style="align-items:center;margin:4px 0"><span style="flex:1">Set ${esc(st.set_id)} — ${(st.shots||[]).map(x=>esc(x.label)).join(", ")}</span><a href="/api/sculpt/reference-set/download?character_id=${encodeURIComponent(id)}&set_id=${encodeURIComponent(st.set_id)}"><button type="button" class="secondary">Download zip for Humanoit</button></a></div>`).join("")
+    :`<p class="mut">No reference sets for her yet.</p>`;
+}
+function renderRefSetState(st){
+  if(!st) return;
+  const el=$("refsetStatus"); if(!el) return;
+  const btn=$("refsetStartBtn"), cancel=$("refsetCancelBtn");
+  if(btn) btn.disabled=!!st.running;
+  if(cancel) cancel.disabled=!st.running;
+  if(st.running){
+    el.textContent=`Generating reference set: ${st.done}/${st.total} done${st.current?` — now: ${st.current}`:""} (${(st.shots||[]).map(x=>`${x.label}: ${x.status}`).join(" · ")})`;
+    if(!refsetPoll) refsetPoll=setInterval(pollRefSet, 3000);
+  } else {
+    if(refsetPoll){ clearInterval(refsetPoll); refsetPoll=null; }
+    if(st.error) el.textContent="Reference set stopped: "+st.error;
+    else if(st.total) el.textContent=`Reference set finished: ${st.done}/${st.total} shots. Download the zip below and load the images in Humanoit References.`;
+  }
+}
+async function pollRefSet(){
+  try{
+    const r=await fetch("/api/progress"); const d=await r.json();
+    const wasRunning=!!refsetPoll;
+    renderRefSetState(d.reference_set);
+    if(wasRunning && d.reference_set && !d.reference_set.running) loadRefSet();
+  }catch(e){}
+}
+async function startRefSet(){
+  const id=$("sculptCharacter").value;
+  if(!id){ $("status").textContent="Save/select a character first."; return; }
+  const box=$("refsetShots"); const n=parseInt(box.dataset.count||"0",10);
+  const shots=[];
+  for(let i=0;i<n;i++) shots.push({id:$("refsetId"+i).value,label:$("refsetLabel"+i).value,
+    format:$("refsetFormat"+i).value,prompt:$("refsetPrompt"+i).value,
+    enabled:$("refsetOn"+i).checked});
+  $("refsetStatus").textContent="Queueing reference set…";
+  try{
+    const r=await fetch("/api/sculpt/reference-set/start",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({character_id:id,shots,
+        identity_strength:(parseFloat($("refsetStrength").value)||80)/100,
+        quality:$("refsetQuality").value})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||r.status);
+    renderRefSetState(d);
+  }catch(e){ $("refsetStatus").textContent="Reference set: "+e.message; }
+}
+async function cancelRefSet(){
+  try{
+    const r=await fetch("/api/sculpt/reference-set/cancel",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:"{}"});
+    const d=await r.json(); $("refsetStatus").textContent=d.message||"Cancelling…";
+  }catch(e){ $("refsetStatus").textContent="Cancel: "+e.message; }
+}
+
 function initSculpt(){
   const btn=$("sculptImportBtn"), file=$("sculptImportFile"); if(!btn||!file) return;
   btn.onclick=()=>file.click();
-  $("sculptCharacter").onchange=loadSculptModels;
+  $("sculptCharacter").onchange=()=>{ renderSculptRight(); loadSculptModels(); loadRefSet(); };
+  const ex=$("sculptSetExitBtn"); if(ex) ex.onclick=exitSculptSet;
+  const rs=$("refsetStartBtn"); if(rs) rs.onclick=startRefSet;
+  const rc=$("refsetCancelBtn"); if(rc) rc.onclick=cancelRefSet;
   file.onchange=async()=>{
     const f=file.files[0]; file.value=""; if(!f) return;
     const id=$("sculptCharacter").value;
@@ -1171,7 +1368,7 @@ async function saveCharacter(asNew){
       body:JSON.stringify(characterPayload(asNew ? null : loadedCharacterId))});
     loadedCharacterId = r.character.id;
     await refreshCharacters(); renderCharacters(); refreshKnowledge();
-    $("status").textContent = `${r.created ? "Saved" : "Updated"} character “${r.character.name}”. She'll be in the library next time you open the studio, updates included.`;
+    $("status").textContent = `${r.created ? "Saved" : "Updated"} character “${r.character.name}”. She'll be in the library next time you open Persona, updates included.`;
   }catch(e){ $("status").textContent = "Could not save character: " + e.message; }
 }
 function loadCharacter(id, dest="generate"){
@@ -1808,8 +2005,8 @@ function updateModeUI(){
   $("modeBtn").textContent = mode==="adult" ? "Switch to SFW" : "Return to adult (PIN)";
   $("modeBtn").classList.toggle("sfw", mode==="sfw");
   $("engineMini").textContent = "Engine: " + (engineMode==="remote"?"Remote ":"Local ") + lastEngineStatus + (mode==="sfw" ? " · SFW" : " · adult");
-  document.title = mode==="sfw" ? "Studio" : "Omnius Studio";
-  $("title").textContent = mode==="sfw" ? "Studio" : "Omnius Studio";
+  document.title = mode==="sfw" ? "Persona" : "Omnius Persona";
+  $("title").textContent = mode==="sfw" ? "Persona" : "Omnius Persona";
   $("subtitle").textContent = mode==="sfw" ? "SFW mode · Alt+S or ` to return" : "Local photoreal prototype · Alt+S or ` switches SFW";
 }
 async function toggleMode(){
@@ -2124,7 +2321,7 @@ async function refreshEngine(){
       : "Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. Update UI / restart dashboard is above these engine controls.";
     return e;
   }catch(err){
-    $("engineStatus").textContent="Engine status unavailable: "+err.message+" — the studio still works; check the engine in Admin when you want to generate.";
+    $("engineStatus").textContent="Engine status unavailable: "+err.message+" — Persona still works; check the engine in Admin when you want to generate.";
     $("engineMini").textContent="Engine: unavailable";
   }
 }
@@ -2433,7 +2630,7 @@ function renderUpdate(u){
   }else{
     alert.style.display="none";
     badge.classList.remove("updateAvailable");
-    badge.title="Omnius Studio version";
+    badge.title="Omnius Persona version";
     $("updateInstallBtn").style.display="none";
     $("updateStatus").textContent=u.installed_version
       ? `v${u.installed_version} installed — restart the dashboard (Update UI above) to run it.`

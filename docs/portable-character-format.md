@@ -102,7 +102,7 @@ restricted parts as redistributable.
 
 ### Round-trip rebuild
 
-On import the studio shows `clean.glb` immediately and offers
+On import Persona shows `clean.glb` immediately and offers
 "Rebuild in Humanoit": the recipe is replayed in the receiver's local
 Humanoit (control values via its project/MCP interface), regenerating
 the original sculpt with locally licensed assets. Loss points, stated

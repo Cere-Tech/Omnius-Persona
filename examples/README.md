@@ -2,7 +2,7 @@
 
 ## Maia — the default character
 
-Maia is a fictional 28-year-old illustrator who ships with the studio
+Maia is a fictional 28-year-old illustrator who ships with Persona
 so new users have someone to play with out of the box. All four of her
 photos are SFW:
 
