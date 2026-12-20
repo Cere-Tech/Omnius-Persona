@@ -41,7 +41,7 @@ CHATS_FILE = DATA / "chats.json"
 KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.6"
+VERSION = "0.20.7"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -188,12 +188,16 @@ ADULT_PROMPT_TERMS = [
     "erotic", "sexy", "seductive", "explicit", "pornographic",
     "crop top", "sports bra", "short shorts", "miniskirt",
     "sheer", "see-through", "transparent clothing",
+    "off-shoulder", "off shoulder", "pulled down", "undressing",
+    "exposed chest", "bare chest", "open jacket", "unzipped",
 ]
 SCENE_PROMPT_TERMS = [
     "forest", "outdoor", "outdoors", "track", "beach", "cafe",
     "street", "garden", "park", "bedroom", "bed", "shower",
     "collage", "grid", "split screen", "contact sheet",
     "multiple people", "couple", "crowd",
+    "green screen", "splatter", "textured backdrop",
+    "painted backdrop", "patterned backdrop",
 ]
 
 def sanitize_sfw_prompt(text, drop_scene=False):
@@ -2010,8 +2014,16 @@ def reference_dimensions(item):
     return (w, h) if w > 0 and h > 0 else None
 
 
-def face_crop_box(width, height):
+def face_crop_box(width, height, tight=False):
     """Heuristic face region: top 45% of height, center 70% of width.
+
+    tight=True (reference sets): top 30% of height, center 60% of
+    width -- face/head only, so an SFW-flagged portrait whose
+    composition is revealing below the shoulders cannot drag outfit
+    or pose into a fitting shot. Audit (v0.20.7 retest): the loose
+    45% crop on a waist-up portrait still included chest/shoulders,
+    and the first retest shot came out topless with the top pulled
+    down despite the modest-outfit prompt.
 
     IPAdapter PLUS FACE fed a full-body photo drags the whole composition
     (pose, outfit, framing) along with the face, which is how hands/hats/
@@ -2028,20 +2040,20 @@ def face_crop_box(width, height):
         return None
     if width < 64 or height < 64:
         return None
-    crop_w = max(64, int(width * 0.70))
-    crop_h = max(64, int(height * 0.45))
+    crop_w = max(64, int(width * (0.60 if tight else 0.70)))
+    crop_h = max(64, int(height * (0.30 if tight else 0.45)))
     crop_w = min(crop_w, width)
     crop_h = min(crop_h, height)
     x = max(0, (width - crop_w) // 2)
     return (x, 0, crop_w, crop_h)
 
 
-def reference_crop_box(item, crop_enabled=True):
+def reference_crop_box(item, crop_enabled=True, tight=False):
     """Crop box for a reference item, or None (toggle off / unknown size)."""
     if not crop_enabled:
         return None
     dims = reference_dimensions(item)
-    return face_crop_box(*dims) if dims else None
+    return face_crop_box(*dims, tight=tight) if dims else None
 
 
 def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None):
@@ -2136,11 +2148,13 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
             raise ValueError(
                 "SFW mode is on; blocked term(s): " + ", ".join(blocked))
         prompt = prompt.rstrip(", ") + (
-            ", fully clothed in a modest everyday outfit, "
+            ", (fully clothed:1.4), modest everyday outfit, "
             "family-friendly, wholesome portrait")
-        negative = (negative + ", nude, naked, lingerie, bikini, "
-                    "revealing clothing, cleavage, exposed midriff, "
-                    "crop top, sports bra, short shorts").strip(", ")
+        negative = (negative + ", nude, naked, topless, lingerie, "
+                    "bikini, revealing clothing, cleavage, exposed "
+                    "chest, exposed midriff, off-shoulder, pulled "
+                    "down top, undressing, crop top, sports bra, "
+                    "short shorts").strip(", ")
 
     reference_name = None
     blend = None
@@ -2174,7 +2188,11 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
         if mode == "sfw" and reference_item.get("rating") != "sfw":
             raise ValueError("That identity reference was generated in adult mode, so it cannot be used while SFW mode is on.")
         reference_name = upload_reference_to_comfy(reference_item)
-    ref_crop = (reference_crop_box(reference_item, crop_reference)
+    # Reference sets (force_sfw) always use the tight face-only crop,
+    # whatever the caller asked: identity yes, portrait composition no.
+    ref_crop = (reference_crop_box(reference_item,
+                                   crop_reference or force_sfw,
+                                   tight=force_sfw)
                 if reference_item else None)
     workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop)
     client_id = str(uuid.uuid4())
@@ -3178,27 +3196,52 @@ REFSET_QUALITY = "max"
 # SFW negative was thin. The outfit is now spelled out garment by
 # garment with full coverage, and the negative names every revealing
 # variant explicitly.
+# Retest audit (v0.20.7): solo/studio/full-body held, but the top
+# came out pulled down/topless and the backdrop had green splatter.
+# Chris then asked for a yoga outfit instead of the tracksuit:
+# tight-fitting so Auto Align can read her figure, showing as much
+# shape as possible without being adult -- opaque high-neck
+# long-sleeve fitted top + full-length high-waist leggings, full
+# coverage, arms away from clothing, weighted seamless sweep only.
+# Next retest: a grey/silver streak appeared at the front hairline,
+# the top came out sleeveless with exposed midriff, and the pose
+# became a yoga leg-stretch. "Grey" repeated in outfit + backdrop
+# was bleeding into her hair, so the outfit is charcoal and the
+# backdrop warm ivory (no grey wording near her), her hair colour
+# is weighted in character_description(), and long sleeves /
+# hem-over-waistband / standing A-pose are weighted with explicit
+# negatives (see REFSET_NEGATIVE + build_refset_negative()).
 REFSET_COMMON = ("(solo:1.3), (one person only:1.3), single person "
-                 "alone, (plain seamless light-grey studio "
-                 "background:1.3), indoor photo studio, even soft "
-                 "diffused lighting, no shadows on background, wearing "
-                 "a modest opaque plain grey high-neck long-sleeve "
-                 "fitted top covering shoulders, arms and torso "
-                 "completely, and plain grey full-length leggings "
+                 "alone, (plain seamless warm ivory studio sweep "
+                 "background only:1.4), blank empty studio backdrop, "
+                 "indoor photo studio, even soft diffused lighting, "
+                 "no shadows on background, (fully clothed:1.4), "
+                 "wearing a plain charcoal opaque high-neck "
+                 "fitted yoga top, (long sleeves covering arms "
+                 "completely to the wrists:1.4), covering neck, "
+                 "shoulders, arms and torso completely, "
+                 "(top hem overlapping the leggings waistband "
+                 "with no gap:1.35), and plain charcoal opaque "
+                 "full-length high-waist fitted yoga leggings "
                  "covering hips and legs completely down to the "
-                 "ankles, fully clothed with full coverage, bare "
-                 "feet, neutral relaxed expression, photorealistic, "
-                 "sharp focus, full subject in frame with margin")
+                 "ankles, tight-fitting athletic yoga outfit "
+                 "showing body shape, thick opaque fabric, "
+                 "(standing straight upright:1.3), arms relaxed "
+                 "at sides away from clothing, hands empty and "
+                 "visible, full coverage, bare feet, neutral "
+                 "relaxed expression, photorealistic, sharp "
+                 "focus, full subject in frame with margin")
 REFSET_NEGATIVE = ("busy background, props, furniture, dramatic "
                    "lighting, harsh shadows, smiling, laughing, "
                    "tilted head, cropped feet, cropped head, "
                    "wide-angle distortion, fisheye, nude, naked, "
                    "topless, lingerie, bikini, swimsuit, underwear, "
                    "sports bra, crop top, tank top, sleeveless, "
-                   "strapless, low-cut top, cleavage, exposed "
-                   "midriff, bare stomach, bare shoulders, short "
-                   "shorts, shorts, miniskirt, skirt, dress, sheer "
-                   "fabric, transparent clothing, see-through, "
+                   "strapless, low-cut top, cleavage, midriff, "
+                   "exposed midriff, bare stomach, bare shoulders, short "
+                   "shorts, shorts, miniskirt, skirt, dress, sheer, sheer "
+                   "fabric, sheer yoga top, sheer leggings, "
+                   "transparent clothing, see-through, "
                    "revealing clothing, sexy, erotic, seductive pose, "
                    "second person, extra person, another man, another "
                    "woman, couple, crowd, group photo, collage, grid, "
@@ -3206,22 +3249,77 @@ REFSET_NEGATIVE = ("busy background, props, furniture, dramatic "
                    "diptych, triptych, outdoor, outdoors, forest, "
                    "trees, nature, scenery, running track, street, "
                    "cafe, bedroom, close-up crop, cropped body, "
-                   "head cut off, feet cut off, eyes closed")
+                   "head cut off, feet cut off, eyes closed, "
+                   "off-shoulder, off shoulder, top pulled down, "
+                   "pulled-down clothing, undressing, removing "
+                   "clothes, exposed chest, bare chest, open "
+                   "jacket, unzipped jacket, hands on clothing, "
+                   "hands pulling clothing, green screen, green "
+                   "splatter, paint splatter, splattered backdrop, "
+                   "textured backdrop, mottled backdrop, patterned "
+                   "backdrop, painted backdrop, colorful backdrop, "
+                   "bare arms, bare midriff, exposed stomach, "
+                   "navel, belly button, top hem above waistband, "
+                   "gap between top and leggings, yoga pose, "
+                   "stretching, leg stretch, one leg raised, "
+                   "bent leg, knee raised, balancing pose, lunge, "
+                   "split, sitting, kneeling, crouching")
+# Hair-colour bleed guard: appended by build_refset_negative()
+# unless the character's own hair colour is intentionally pale
+# (grey/white/platinum/silver), where these would fight her look.
+REFSET_HAIR_NEGATIVE = ("grey hair, gray hair, silver hair, "
+                        "white hair, grey streak, gray streak, "
+                        "silver streak, white streak, grey "
+                        "streaks, gray streaks, silver streaks, "
+                        "white streaks, faded hair colour, "
+                        "desaturated hair")
+# Face shots get their own common block: REFSET_COMMON tells every
+# shot "arms at sides, hands visible, full subject in frame" and
+# REFSET_NEGATIVE bans "close-up crop" -- exactly wrong for a tight
+# head-and-shoulders fitting view, and why Chris's face-front came
+# out waist-up with hands on her stomach (v0.20.7). Face shots swap
+# in this block, drop the crop negatives, and gain hand/torso
+# negatives instead. The framing terms are appended by
+# build_refset_prompt() even for stored/edited shot prompts, so a
+# Redo of an older set's face shot also tightens up.
+REFSET_FACE_COMMON = ("(solo:1.3), (one person only:1.3), single "
+                      "person alone, (plain seamless warm ivory "
+                      "studio sweep background only:1.4), blank "
+                      "empty studio backdrop, indoor photo studio, "
+                      "even soft diffused lighting, no shadows on "
+                      "background, (fully clothed:1.4), wearing a "
+                      "plain charcoal opaque high-neck fitted yoga "
+                      "top covering neck and shoulders completely, "
+                      "thick opaque fabric, neutral relaxed "
+                      "expression, photorealistic, sharp focus")
+REFSET_FACE_FRAMING = ("(tight head-and-shoulders close-up:1.35), "
+                       "face filling most of the frame, cropped "
+                       "just below the shoulders, (hands "
+                       "completely out of frame:1.4), arms out "
+                       "of frame")
+REFSET_FACE_NEGATIVE = ("hands, fingers, hand on stomach, hands "
+                        "on body, arms in frame, torso, waist, "
+                        "stomach, midriff, full body, waist-up, "
+                        "wide shot, far away, small face")
 DEFAULT_REFERENCE_SHOTS = [
     {"id": "front-full", "label": "Front full-body",
      "format": "portrait",
      "prompt": "(full body head to feet in frame:1.3), entire body "
                "visible with headroom and floor margin, camera far "
                "enough to show whole figure, full-body front view "
-               "facing camera directly, standing straight in A-pose, "
-               "arms slightly away from body, legs straight, head "
+               "facing camera directly, (standing straight in "
+               "A-pose with both feet flat on the floor and "
+               "legs straight:1.35), "
+               "arms slightly away from body and clothing, head "
                "level, eyes open looking directly at camera"},
     {"id": "side-full", "label": "Side profile full-body",
      "format": "portrait",
      "prompt": "(full body head to feet in frame:1.3), entire body "
                "visible with headroom and floor margin, camera far "
                "enough to show whole figure, full-body exact side "
-               "profile view facing left, standing straight, arms "
+               "profile view facing left, (standing straight "
+               "with both feet flat on the floor and legs "
+               "straight:1.35), arms "
                "relaxed at sides, head level, eyes open looking "
                "straight ahead"},
     {"id": "back-full", "label": "Back full-body",
@@ -3229,20 +3327,27 @@ DEFAULT_REFERENCE_SHOTS = [
      "prompt": "(full body head to feet in frame:1.3), entire body "
                "visible with headroom and floor margin, camera far "
                "enough to show whole figure, full-body back view "
-               "facing directly away from camera, standing straight "
-               "in A-pose, arms slightly away from body, head level"},
+               "facing directly away from camera, (standing straight "
+               "in A-pose with both feet flat on the floor and "
+               "legs straight:1.35), arms slightly away from body and clothing, head level"},
     {"id": "face-front", "label": "Face front close-up",
      "format": "square",
-     "prompt": "head and shoulders close-up facing camera directly, "
-               "head level and straight, neutral expression, eyes "
-               "open looking directly at camera, hair pulled back "
-               "from face, ears visible"},
+     "prompt": "(tight head-and-shoulders close-up:1.35), face "
+               "filling most of the frame, cropped just below the "
+               "shoulders, facing camera directly, head level and "
+               "straight, neutral expression, eyes open looking "
+               "directly at camera, hair pulled back from face, "
+               "ears visible, (hands completely out of frame:1.4), "
+               "arms out of frame"},
     {"id": "face-side", "label": "Face side profile",
      "format": "square",
-     "prompt": "head and shoulders exact side profile facing left, "
-               "head level, neutral expression, eyes open looking "
-               "straight ahead, hair pulled back from face, "
-               "ear visible"},
+     "prompt": "(tight head-and-shoulders close-up:1.35), face "
+               "filling most of the frame, cropped just below the "
+               "shoulders, exact side profile facing left, head "
+               "level, neutral expression, eyes open looking "
+               "straight ahead, hair pulled back from face, ear "
+               "visible, (hands completely out of frame:1.4), "
+               "arms out of frame"},
 ]
 refset_state = {"running": False, "character_id": None,
                 "character_name": None, "set_id": None,
@@ -3250,8 +3355,91 @@ refset_state = {"running": False, "character_id": None,
                 "error": None, "cancel_requested": False,
                 "identity_strength": REFSET_IDENTITY_STRENGTH,
                 "quality": REFSET_QUALITY,
+                "redo": False, "redo_shot_id": None,
                 "started_at": None}
 refset_lock = threading.Lock()
+
+def _refset_percent(phase, value, maximum):
+    """Estimated percent for the shot currently rendering.
+
+    ComfyUI reports sampler steps (value/max) through the existing
+    progress websocket. A Max-quality shot is two sampling passes --
+    the main render, then the face/hand detail pass -- so the main
+    pass maps to 0-85% and detailing to 85-100%; without that the
+    bar would jump backwards when the detail pass starts. It is an
+    estimate (model loading/decoding have no step count), which is
+    why the card labels it as one."""
+    try:
+        frac = (float(value) / float(maximum)) if maximum else 0.0
+    except Exception:
+        frac = 0.0
+    frac = max(0.0, min(1.0, frac))
+    if "detail" in str(phase or "").lower():
+        return int(round(85 + 15 * frac))
+    return int(round(85 * frac))
+
+def _refset_phase_text(phase, value, maximum):
+    """Plain-English rendering phase for the shot card."""
+    ph = str(phase or "")
+    if "detail" in ph.lower():
+        return "detailing face + hands"
+    if ph == "sampling" and maximum:
+        return f"rendering step {value} of {maximum}"
+    if ph == "queued":
+        return "queued in ComfyUI"
+    if ph in ("working", "generating", "starting", ""):
+        return "working (loading model / decoding)"
+    return ph
+
+def refset_state_payload():
+    """Snapshot of refset_state with live per-shot progress merged in.
+
+    The generating shot gains percent / phase / step fields from the
+    shared ComfyUI progress_state (the same plumbing the Generate
+    tab's placeholder cards use); queued shots read 0%, done shots
+    100%. Percent is monotonic per shot -- a later pass never makes
+    the bar run backwards."""
+    with refset_lock:
+        payload = dict(refset_state)
+        payload["shots"] = [dict(sh) for sh in refset_state["shots"]]
+    for sh in payload["shots"]:
+        status = sh.get("status")
+        if status == "done":
+            sh["percent"] = 100
+            sh.setdefault("phase", "done")
+        elif status == "queued":
+            sh["percent"] = 0
+            sh.setdefault("phase", "queued")
+        elif status == "generating" and payload.get("running"):
+            value = progress_state.get("value", 0)
+            maximum = progress_state.get("max", 0)
+            # The shot's own phase (set by generate_one's callback,
+            # e.g. the Max detail pass) wins over the sampler phase.
+            phase = sh.get("phase") or progress_state.get("phase")
+            if "detail" not in str(phase or "").lower():
+                phase = progress_state.get("phase") or phase
+            pct = _refset_percent(phase, value, maximum)
+            pct = max(pct, int(sh.get("percent") or 0))
+            sh["percent"] = min(99, pct)
+            sh["phase"] = _refset_phase_text(phase, value, maximum)
+            sh["progress_value"] = value
+            sh["progress_max"] = maximum
+            with refset_lock:
+                for live in refset_state["shots"]:
+                    if live.get("id") == sh.get("id"):
+                        live["percent"] = sh["percent"]
+        else:
+            sh.setdefault("percent", 0)
+    return payload
+
+def _refset_progress_callback(shot_id):
+    """generate_one phase callback -> stamp the phase on the shot."""
+    def _cb(phase):
+        with refset_lock:
+            for sh in refset_state["shots"]:
+                if sh.get("id") == shot_id:
+                    sh["phase"] = str(phase)
+    return _cb
 
 # Only identity presets may enter a reference-set prompt. Anatomy
 # presets (cupSize/cockSize/bootySize) and unknown presets are
@@ -3261,6 +3449,20 @@ REFSET_PRESET_KEYS = ("gender", "skinTone", "ethnicity", "hairStyle",
                       "hairColor", "eyeColor", "bodyType")
 REFSET_SPEC_KEYS = ("faceShape", "eyes", "nose", "lips", "trait")
 
+def _refset_hair_colour(char):
+    """Her hair-colour descriptor (e.g. 'dark brown hair'), sanitized
+    and stripped of weighted-tag syntax, or '' if unset."""
+    v = (char.get("presets") or {}).get("hairColor")
+    raw = ""
+    if isinstance(v, dict):
+        raw = str(v.get("prompt") or v.get("value") or "")
+    raw = sanitize_sfw_prompt(raw, drop_scene=True)
+    raw = re.sub(r"[():]", " ", raw)
+    raw = re.sub(r"\s+", " ", raw).strip(" ,")
+    if raw and "hair" not in raw.lower():
+        raw += " hair"
+    return raw
+
 def character_description(char):
     parts = []
     age = char.get("age")
@@ -3268,9 +3470,20 @@ def character_description(char):
         parts.append(f"fictional adult, age {age}")
     presets = char.get("presets") or {}
     for key in REFSET_PRESET_KEYS:
+        if key == "hairColor":
+            continue  # weighted separately below
         v = presets.get(key)
         if isinstance(v, dict) and v.get("prompt"):
             parts.append(str(v["prompt"]))
+    # Hair colour weighted hard in every shot: unweighted, it lost
+    # to the outfit/backdrop colour words and she grew a grey
+    # streak at the hairline (Chris's retest, v0.20.7).
+    hair = _refset_hair_colour(char)
+    if hair:
+        colour = re.sub(r"\s*hair\s*$", "", hair, flags=re.I)
+        parts.append(f"({hair}:1.35)")
+        parts.append(f"(natural {colour} hair colour "
+                     f"throughout with no streaks:1.25)")
     spec = char.get("spec") or {}
     for key in REFSET_SPEC_KEYS:
         v = spec.get(key)
@@ -3278,11 +3491,38 @@ def character_description(char):
             parts.append(v.strip())
     return sanitize_sfw_prompt(", ".join(parts), drop_scene=True)
 
+def _is_face_shot(shot):
+    return str((shot or {}).get("id") or "").startswith("face-")
+
+def build_refset_negative(char, shot=None):
+    """Reference negative for this character: the shared list plus
+    grey/silver/white-hair terms, unless her own hair colour is
+    intentionally pale (grey/white/platinum/silver). Face shots
+    drop the crop negatives (they ARE a close-up) and gain
+    hand/torso negatives so hands stay out of frame."""
+    neg = REFSET_NEGATIVE
+    if _is_face_shot(shot):
+        neg = neg.replace("close-up crop, cropped body, ", "")
+        neg = neg + ", " + REFSET_FACE_NEGATIVE
+    hair = _refset_hair_colour(char).lower()
+    if any(t in hair for t in ("grey", "gray", "silver",
+                                "white", "platinum")):
+        return neg
+    return neg + ", " + REFSET_HAIR_NEGATIVE
+
 def build_refset_prompt(char, shot):
     """Full forced-SFW prompt for one reference shot (unit-tested:
-    no adult terms survive, solo/studio/framing always present)."""
+    no adult terms survive, solo/studio/framing always present).
+    Face shots use the face common block (no arms/hands/full-body
+    instructions) and always gain the tight framing terms, even
+    when the stored shot prompt predates them."""
     shot_prompt = sanitize_sfw_prompt(shot.get("prompt") or "",
                                       drop_scene=True)
+    if _is_face_shot(shot):
+        return ", ".join(x for x in [character_description(char),
+                                     shot_prompt,
+                                     REFSET_FACE_FRAMING,
+                                     REFSET_FACE_COMMON] if x)
     return ", ".join(x for x in [character_description(char),
                                  shot_prompt, REFSET_COMMON] if x)
 
@@ -3303,7 +3543,9 @@ def _refset_manifest(d):
         s["image_url"] = ("/api/sculpt/reference-set/image?character_id="
                           + urllib.parse.quote(str(m.get("character_id") or d.parent.name))
                           + "&set_id=" + urllib.parse.quote(str(m.get("set_id") or d.name))
-                          + "&file=" + urllib.parse.quote(str(s["file"])))
+                          + "&file=" + urllib.parse.quote(str(s["file"]))
+                          + (("&v=" + urllib.parse.quote(str(s["updated_at"])))
+                             if s.get("updated_at") else ""))
     m["thumbnail_url"] = shots[0]["image_url"] if shots else None
     return m
 
@@ -3358,8 +3600,11 @@ def _refset_loop(char, shots, strength=None, quality=None):
                     break
                 refset_state["current"] = shot["label"]
                 refset_state["shots"][i]["status"] = "generating"
+                refset_state["shots"][i]["percent"] = 0
+                refset_state["shots"][i]["phase"] = "starting"
             prompt = build_refset_prompt(char, shot)
-            body = {"prompt": prompt, "negative": REFSET_NEGATIVE,
+            body = {"prompt": prompt,
+                    "negative": build_refset_negative(char, shot),
                     "character": {"id": char["id"],
                                   "name": char.get("name")},
                     "reference_id": ref_id,
@@ -3368,7 +3613,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                     "format": shot.get("format", "portrait"),
                     "resolution": "large", "quality": quality,
                     "_force_sfw": True}
-            item, _w = generate_one(body)
+            item, _w = generate_one(
+                body, progress_callback=_refset_progress_callback(shot["id"]))
             # Label in gallery + copy into the set folder.
             items = load_gallery()
             for it in items:
@@ -3383,6 +3629,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                 (out_dir / fname).write_bytes(src.read_bytes())
             entry = {"id": shot["id"], "label": shot["label"],
                      "file": fname, "gallery_id": item.get("id"),
+                     "format": shot.get("format", "portrait"),
+                     "seed": item.get("seed"),
                      "prompt": shot["prompt"]}
             manifest["shots"].append(entry)
             (out_dir / "manifest.json").write_text(
@@ -3390,7 +3638,10 @@ def _refset_loop(char, shots, strength=None, quality=None):
             with refset_lock:
                 refset_state["done"] += 1
                 refset_state["shots"][i]["status"] = "done"
+                refset_state["shots"][i]["percent"] = 100
+                refset_state["shots"][i]["phase"] = "done"
                 refset_state["shots"][i]["file"] = fname
+                refset_state["shots"][i]["gallery_id"] = item.get("id")
                 refset_state["shots"][i]["image_url"] = (
                     "/api/sculpt/reference-set/image?character_id="
                     + urllib.parse.quote(char["id"])
@@ -3462,20 +3713,194 @@ def start_reference_set(body):
             "character_name": char.get("name"), "set_id": set_id,
             "total": len(shots), "done": 0, "current": None,
             "shots": [{"id": s["id"], "label": s["label"],
-                       "status": "queued"} for s in shots],
+                       "status": "queued", "percent": 0,
+                       "phase": "queued"} for s in shots],
             "error": None, "cancel_requested": False,
             "identity_strength": strength, "quality": quality,
+            "redo": False, "redo_shot_id": None,
             "started_at": int(time.time())})
     threading.Thread(target=_refset_loop,
                      args=(char, shots, strength, quality),
                      daemon=True).start()
-    return dict(refset_state)
+    return refset_state_payload()
+
+def _refset_shot_image_url(char_id, set_id, fname, version=None):
+    url = ("/api/sculpt/reference-set/image?character_id="
+           + urllib.parse.quote(char_id)
+           + "&set_id=" + urllib.parse.quote(set_id)
+           + "&file=" + urllib.parse.quote(fname))
+    return url + (("&v=" + urllib.parse.quote(str(version)))
+                  if version else "")
+
+def _refset_redo_loop(char, set_id, entry):
+    """Regenerate one shot of an existing set with a fresh seed.
+
+    On success the new image replaces the set copy (same filename),
+    the manifest entry points at the new gallery item, and the
+    reference label moves to it (the old gallery original stays,
+    unlabeled). Cancel requested while generating discards the new
+    image -- the old shot remains untouched.
+    """
+    out_dir = REFERENCE_SETS / char["id"] / set_id
+    ref_id = char.get("reference_id") or char.get("default_portrait_id")
+    shot = {"id": entry["id"], "label": entry.get("label") or entry["id"],
+            "prompt": entry.get("prompt") or next(
+                (d["prompt"] for d in DEFAULT_REFERENCE_SHOTS
+                 if d["id"] == entry["id"]), ""),
+            "format": entry.get("format") or (
+                "square" if entry["id"].startswith("face-") else "portrait")}
+    try:
+        with refset_lock:
+            if refset_state["cancel_requested"]:
+                raise _RefsetCancelled()
+            refset_state["current"] = shot["label"]
+            for sh in refset_state["shots"]:
+                if sh["id"] == shot["id"]:
+                    sh["status"] = "generating"
+                    sh["percent"] = 0
+                    sh["phase"] = "starting"
+        body = {"prompt": build_refset_prompt(char, shot),
+                "negative": build_refset_negative(char, shot),
+                "character": {"id": char["id"], "name": char.get("name")},
+                "reference_id": ref_id,
+                "identity_strength": REFSET_IDENTITY_STRENGTH,
+                "crop_identity_reference": True,
+                "format": shot["format"], "resolution": "large",
+                "quality": REFSET_QUALITY,
+                "seed": random.randint(0, 2**31 - 1),
+                "_force_sfw": True}
+        item, _w = generate_one(
+            body, progress_callback=_refset_progress_callback(shot["id"]))
+        with refset_lock:
+            cancelled = refset_state["cancel_requested"]
+        if cancelled:
+            raise _RefsetCancelled()
+        # Move the reference label to the new gallery item.
+        items = load_gallery()
+        for it in items:
+            if (it.get("reference_set_id") == set_id
+                    and it.get("reference_shot") == shot["id"]):
+                for key in ("reference_set_id", "reference_shot",
+                            "reference_shot_label"):
+                    it.pop(key, None)
+            if it.get("id") == item.get("id"):
+                it["reference_set_id"] = set_id
+                it["reference_shot"] = shot["id"]
+                it["reference_shot_label"] = shot["label"]
+        save_gallery(items)
+        fname = entry.get("file") or f"{shot['id']}.png"
+        src = IMAGES / item["file"]
+        if src.exists():
+            (out_dir / fname).write_bytes(src.read_bytes())
+        manifest = json.loads(
+            (out_dir / "manifest.json").read_text(encoding="utf-8"))
+        version = int(time.time() * 1000)
+        for e in manifest.get("shots") or []:
+            if e.get("id") == shot["id"]:
+                e.update({"file": fname, "gallery_id": item.get("id"),
+                          "format": shot["format"],
+                          "seed": item.get("seed", body["seed"]),
+                          "prompt": shot["prompt"],
+                          "redo_count": int(e.get("redo_count") or 0) + 1,
+                          "updated_at": version})
+        manifest["updated_at"] = version
+        (out_dir / "manifest.json").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8")
+        with refset_lock:
+            refset_state["done"] = refset_state["total"]
+            for sh in refset_state["shots"]:
+                if sh["id"] == shot["id"]:
+                    sh["status"] = "done"
+                    sh["percent"] = 100
+                    sh["phase"] = "done"
+                    sh["file"] = fname
+                    sh["gallery_id"] = item.get("id")
+                    sh["image_url"] = _refset_shot_image_url(
+                        char["id"], set_id, fname, version)
+    except _RefsetCancelled:
+        with refset_lock:
+            for sh in refset_state["shots"]:
+                if sh["id"] == shot["id"]:
+                    sh["status"] = "cancelled"
+    except Exception as e:
+        with refset_lock:
+            refset_state["error"] = str(e)
+            for sh in refset_state["shots"]:
+                if sh["id"] == shot["id"]:
+                    sh["status"] = "failed"
+    finally:
+        with refset_lock:
+            refset_state["running"] = False
+            refset_state["current"] = None
+            refset_state["cancel_requested"] = False
+
+class _RefsetCancelled(Exception):
+    pass
+
+def start_reference_redo(body):
+    """Queue a single-shot redo for a completed reference shot."""
+    char_id = str(body.get("character_id") or "")
+    set_id = str(body.get("set_id") or "")
+    shot_id = str(body.get("shot_id") or "")
+    if not _ID_RE.match(char_id) or not re.match(
+            r"^[A-Za-z0-9_-]{1,40}$", set_id) or not re.match(
+            r"^[A-Za-z0-9_-]{1,40}$", shot_id):
+        raise ValueError("Invalid reference set shot.")
+    char = next((c for c in load_characters()
+                 if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    manifest = _refset_manifest(REFERENCE_SETS / char_id / set_id)
+    if not manifest:
+        raise LookupError("reference set not found")
+    entry = next((e for e in manifest.get("shots") or []
+                  if e.get("id") == shot_id), None)
+    if not entry:
+        raise LookupError("reference shot not found")
+    ref_id = char.get("reference_id") or char.get("default_portrait_id")
+    if ref_id:
+        ref = next((i for i in load_gallery()
+                    if i.get("id") == ref_id), None)
+        if ref and ref.get("rating") != "sfw":
+            raise ValueError(
+                "Reference sets are always SFW, but this character's "
+                "identity reference is adult-flagged. Set an SFW "
+                "portrait/reference first, then redo the shot.")
+    shots_state = [{"id": e["id"], "label": e.get("label") or e["id"],
+                    "status": "queued" if e["id"] == shot_id else "done",
+                    "percent": 0 if e["id"] == shot_id else 100,
+                    "phase": "queued" if e["id"] == shot_id else "done",
+                    "file": e.get("file"),
+                    "image_url": e.get("image_url")}
+                   for e in manifest.get("shots") or []]
+    with refset_lock:
+        if refset_state["running"]:
+            raise RuntimeError("A reference set is already generating. "
+                               "Cancel it or wait for it to finish.")
+        if continuous_state.get("running"):
+            raise RuntimeError("Continuous generation is running; "
+                               "stop it before queueing a redo.")
+        refset_state.update({
+            "running": True, "character_id": char_id,
+            "character_name": char.get("name"), "set_id": set_id,
+            "total": len(shots_state),
+            "done": len(shots_state) - 1, "current": None,
+            "shots": shots_state, "error": None,
+            "cancel_requested": False,
+            "identity_strength": REFSET_IDENTITY_STRENGTH,
+            "quality": REFSET_QUALITY,
+            "redo": True, "redo_shot_id": shot_id,
+            "started_at": int(time.time())})
+    threading.Thread(target=_refset_redo_loop,
+                     args=(char, set_id, dict(entry)),
+                     daemon=True).start()
+    return refset_state_payload()
 
 def cancel_reference_set():
     with refset_lock:
         if refset_state["running"]:
             refset_state["cancel_requested"] = True
-        return dict(refset_state)
+    return refset_state_payload()
 
 def reference_set_zip(char_id, set_id):
     if not _ID_RE.match(char_id) or not re.match(
@@ -3490,6 +3915,93 @@ def reference_set_zip(char_id, set_id):
             if f.is_file():
                 z.write(f, arcname=f.name)
     return buf.getvalue()
+
+def delete_reference_set(char_id, set_id, delete_gallery_images=False):
+    """Delete one bad reference set (folder + manifest + gallery labels).
+
+    Default keeps the gallery originals: only the set copies under
+    data/reference_sets/<char>/<set>/ go, and the reference labels are
+    stripped from their gallery entries. With delete_gallery_images the
+    gallery originals go too -- except a character's portrait/reference,
+    which is always protected (skipped and reported, labels stripped),
+    and NSFW-flagged images in SFW mode. Path ids are strictly
+    validated and the resolved folder must sit inside REFERENCE_SETS,
+    so a crafted id can never delete anything outside the set tree.
+    A set that is still generating cannot be deleted.
+    """
+    char_id = str(char_id or "")
+    set_id = str(set_id or "")
+    if not _ID_RE.match(char_id) or not re.match(
+            r"^[A-Za-z0-9_-]{1,40}$", set_id):
+        raise ValueError("Invalid reference set.")
+    with refset_lock:
+        if (refset_state.get("running")
+                and refset_state.get("character_id") == char_id
+                and refset_state.get("set_id") == set_id):
+            raise RuntimeError(
+                "That reference set is still generating. Cancel the "
+                "queue or wait for it to finish, then delete it.")
+    base = REFERENCE_SETS.resolve()
+    d = (REFERENCE_SETS / char_id / set_id)
+    resolved = d.resolve()
+    if base not in resolved.parents or resolved.parent.name != char_id:
+        raise ValueError("Invalid reference set.")
+    if not d.is_dir():
+        raise LookupError("reference set not found")
+    manifest = _refset_manifest(d) or {}
+    gallery_ids = {str(s["gallery_id"]) for s in manifest.get("shots") or []
+                   if isinstance(s, dict) and s.get("gallery_id")}
+    items = load_gallery()
+    # Labels are the other source of truth if a manifest entry is missing.
+    for it in items:
+        if it.get("reference_set_id") == set_id:
+            gallery_ids.add(str(it.get("id")))
+    protected = set()
+    for c in load_characters():
+        for field in ("default_portrait_id", "reference_id"):
+            if c.get(field):
+                protected.add(str(c[field]))
+    deleted_gallery, skipped_gallery, unlabeled = [], [], 0
+    kept = []
+    for it in items:
+        iid = str(it.get("id"))
+        if iid in gallery_ids and delete_gallery_images:
+            if iid in protected:
+                skipped_gallery.append(
+                    {"id": iid, "reason": "character portrait/reference"})
+            elif state["mode"] == "sfw" and it.get("rating") != "sfw":
+                skipped_gallery.append(
+                    {"id": iid, "reason": "NSFW-flagged in SFW mode"})
+            else:
+                deleted_gallery.append(it)
+                continue
+        if it.get("reference_set_id") == set_id:
+            for key in ("reference_set_id", "reference_shot",
+                        "reference_shot_label"):
+                it.pop(key, None)
+            unlabeled += 1
+        kept.append(it)
+    save_gallery(kept)
+    still_used = {i.get("file") for i in kept}
+    for it in deleted_gallery:
+        fname = Path(str(it.get("file") or "")).name
+        if fname and fname not in still_used:
+            try:
+                (IMAGES / fname).unlink()
+            except FileNotFoundError:
+                pass
+    shutil.rmtree(d)
+    try:
+        d.parent.rmdir()  # tidy: drop the character folder if now empty
+    except OSError:
+        pass
+    return {"deleted": True, "character_id": char_id, "set_id": set_id,
+            "character_name": manifest.get("character_name"),
+            "gallery_originals_kept": (len(gallery_ids)
+                                       - len(deleted_gallery)),
+            "gallery_deleted": len(deleted_gallery),
+            "gallery_skipped": skipped_gallery,
+            "labels_removed": unlabeled}
 
 
 # --- Example character seeding (v0.18.8) ---
@@ -3899,7 +4411,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/progress":
             payload = dict(progress_state)
             payload["continuous"] = dict(continuous_state)
-            payload["reference_set"] = dict(refset_state)
+            payload["reference_set"] = refset_state_payload()
             self.send_json(payload)
             return
         if path == "/api/sculpt/reference-set":
@@ -3908,7 +4420,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"default_shots": DEFAULT_REFERENCE_SHOTS,
                             "sets": list_reference_sets(cid) if _ID_RE.match(cid or "") else [],
                             "all_sets": list_all_reference_sets(),
-                            "state": dict(refset_state)}); return
+                            "state": refset_state_payload()}); return
         if path == "/api/sculpt/reference-set/image":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             try:
@@ -4590,11 +5102,53 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(e)}, code=400); return
             result["message"] = "Reference set queued: shots generate one at a time."
             self.send_json(result); return
+        if path == "/api/sculpt/reference-set/redo":
+            try:
+                result = start_reference_redo(body)
+            except LookupError as e:
+                self.send_json({"error": str(e)}, code=404); return
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, code=409); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            result["message"] = ("Redo queued: that shot regenerates "
+                                 "with a new seed and replaces the old "
+                                 "image in the set.")
+            self.send_json(result); return
         if path == "/api/sculpt/reference-set/cancel":
             result = cancel_reference_set()
             result["message"] = ("Cancelling after the current shot finishes."
                                  if result["running"] else
                                  "No reference set is generating.")
+            self.send_json(result); return
+        if path == "/api/sculpt/reference-set/delete":
+            try:
+                result = delete_reference_set(
+                    body.get("character_id"), body.get("set_id"),
+                    delete_gallery_images=bool(
+                        body.get("delete_gallery_images")))
+            except LookupError:
+                self.send_json({"error": "reference set not found"},
+                               code=404); return
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, code=409); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            kept_n = result["gallery_originals_kept"]
+            result["message"] = (
+                "Reference set deleted. "
+                + (f"{result['gallery_deleted']} gallery original"
+                   f"{'s' if result['gallery_deleted'] != 1 else ''} "
+                   "deleted too. " if result["gallery_deleted"] else "")
+                + (f"{kept_n} gallery original"
+                   f"{'s' if kept_n != 1 else ''} kept in the gallery "
+                   "(reference labels removed)." if kept_n else
+                   "No gallery originals remain for it."))
+            if result["gallery_skipped"]:
+                result["message"] += (
+                    f" Skipped {len(result['gallery_skipped'])} "
+                    "protected image(s) (portrait/reference or "
+                    "NSFW in SFW mode).")
             self.send_json(result); return
         if path == "/api/generate/stop":
             result = stop_continuous()

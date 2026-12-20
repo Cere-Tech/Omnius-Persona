@@ -13,12 +13,13 @@ presence. The character is the product).
 > each version, **what changed, how it works, why it was made (when
 > applicable), and when** — so anyone can see the progress made in
 > each release. Every significant change updates both: current info
-> up top, a new dated entry at the end, and the version/date stamp
+> up top, a new dated entry at the **top of the change log**
+> (newest first, oldest last), and the version/date stamp
 > below. This file is the basis for release notes and public
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.6**
+> **Version described: 0.20.7**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -54,10 +55,10 @@ every model.
 
 ## The screen at a glance
 
-The header shows the Persona logo (half human face, half gold
-wireframe mask on navy — chosen by Chris 2026-12-20 for readability
-at tiny tab sizes) left of the name; the same mark is the browser
-favicon. Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
+The header shows the Persona logo (half human face, half wireframe
+mask in bright gold on pure black — reworked 2026-12-20 so it
+stands out at tiny tab sizes) left of the name; the same mark is
+the browser favicon. Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
 **Sculpt**, **Edit**, **Upload**, and **Admin**. Controls live on the left; the big area on
 the right shows whatever that tab works with (character cards, the
 image gallery, or account results). The header always shows the engine
@@ -583,7 +584,7 @@ not have to do every stage, and you can stop at any stage with a
 character who is already yours. Each stage adds one layer to the same
 portable character package, so nothing is thrown away as she grows:
 face first, then voice, then personality, then body, then presence.
-Statuses are honest as of v0.20.6: **Built** means it works in the app
+Statuses are honest as of v0.20.7: **Built** means it works in the app
 today, **Design** means it is specified but not built, **Future** means
 the direction is chosen and the pieces are being evaluated.
 
@@ -760,11 +761,21 @@ has lying around, least of all a true side view. The Sculpt tab now
 queues exactly those shots: a batch queue where each shot carries its
 own editable instructions (untick or rewrite any), generated one at a
 time with progress and cancel. Every shot shares the fitting recipe —
-neutral studio background, even light, modest full-coverage
-fitted clothing (high-neck long-sleeve top, full-length leggings),
+warm ivory studio background, even light, modest full-coverage
+clothing (charcoal opaque high-neck fitted yoga top with long
+sleeves to the wrists, hem overlapping the waistband with no gap,
+and full-length high-waist yoga leggings — tight-fitting so her
+figure reads clearly for fitting, full coverage, standing
+straight in A-pose with both feet flat, arms relaxed at sides
+away from clothing). Her hair colour is weighted in every shot
+and the outfit/backdrop avoid grey wording, so colour does not
+bleed into her hair as a grey streak (grey/silver/white-hair
+negatives apply unless her hair is intentionally pale),
 neutral
 expression — and is identity-locked to the character's
-portrait/reference with face-crop, so she stays herself from every
+portrait/reference with a tight face-only crop (top 30% / center
+60%, so portrait outfit and pose cannot drag into the shot), so
+she stays herself from every
 angle. Identity strength is **locked at 75%** and quality at
 **Max** for every shot — no selectors — because these are fitting
 inputs and should use the cleanest recipe automatically; the server
@@ -786,12 +797,40 @@ cards sit on top and **all reference sets across characters** appear
 underneath as cards; below those, starting a set shows one blank
 shot card per image that fills in as each shot completes, with
 queued / generating / done / failed status in the blank slots (the
-left side keeps only a one-line progress summary).
+left side keeps only a one-line progress summary). A generating
+shot card shows an **estimated percentage and progress bar** with
+its rendering phase (rendering step N of M, working, detailing
+face + hands), wired from ComfyUI's sampler progress: the main
+Max-quality pass maps to ~0–85% and the detail pass to ~85–100%,
+so the bar never runs backwards; queued shots read ~0%, done
+shots 100%. The same percentage/bar shows on a shot being redone
+in the set gallery. Face shots are framed as a **tight
+head-and-shoulders close-up** — face filling most of the frame,
+cropped just below the shoulders, hands and arms completely out
+of frame — using their own recipe block instead of the full-body
+one (which told every shot "arms at sides, hands visible, full
+subject in frame").
 (thumbnail, character, date, image count, shot labels, newest
 first). Clicking a set card opens a gallery of just that set's
 images on the right, with **Download zip for Humanoit** and an
 **Exit** button back to the default Sculpt screen (characters +
-set cards). It
+set cards). Bad sets can be deleted from the card (**Delete set**)
+or from the set gallery (**Delete reference set**): a confirm
+dialog explains that the set folder and manifest go permanently,
+and by default the gallery originals stay (only their reference
+labels are removed). Ticking **Also delete the gallery originals**
+deletes those gallery images and files too — except a character
+portrait/reference, which is always protected and reported. A set
+still generating cannot be deleted. Every completed shot card —
+in the progress strip and in the set gallery — has its own
+**Redo** button: it queues just that shot again with a new seed
+(status and **Cancel redo** on the card while it runs; cancelling
+keeps the old image), and on success the new image replaces that
+shot in the set folder, the manifest, and the gallery label (the
+old gallery original stays, unlabeled). Clicking any finished
+shot image — progress card or set gallery — opens the same
+click-to-zoom lightbox as the normal galleries, with Prev/Next
+(and arrow keys) stepping through the set. It
 lives in Sculpt, not Generate, because it is not art generation — it
 manufactures the inputs the 3D model is fitted from. Honest limit:
 generated profiles are the model's best guess at her side/back;
@@ -857,6 +896,130 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.7 — 2026-12-20
+- **What/how (shot-card percentage + tighter face framing, same
+  version):** reference shot cards now show an estimated
+  percentage and progress bar while a shot renders, with its
+  phase in plain English. The server merges the existing ComfyUI
+  sampler progress (the Generate tab's placeholder plumbing) into
+  the reference-set state per shot: main Max pass ~0–85%, face/hand
+  detail pass ~85–100% (monotonic, never backwards), queued ~0%,
+  done 100%; polling tightened to 1s so the bar moves smoothly,
+  and a redoing shot in the set gallery shows the same
+  percentage/bar. Face shots also tightened: they now use their
+  own recipe block (the shared one said "arms at sides, hands
+  visible, full subject in frame" and the shared negative banned
+  "close-up crop" — why face-front came out waist-up with hands
+  on her stomach), weighted tight head-and-shoulders close-up,
+  face filling most of the frame, cropped just below the
+  shoulders, hands/arms completely out of frame, with hand/torso/
+  waist-up negatives; the framing terms append even to stored
+  prompts, so Redoing an older set's face shot tightens it too.
+- **Why:** Chris asked for an estimated percentage on the
+  rendering job — a blank card saying "generating" for minutes
+  gives no sense of progress — and noted the face close-up could
+  be closer (a finger also went missing; hands out of frame
+  removes that failure mode from face shots entirely).
+- **What/how (hair-colour bleed + outfit/pose hardening +
+  reference lightbox, same version):** a retest shot grew a
+  grey/silver streak at the front hairline, came out sleeveless
+  with exposed midriff, and posed as a yoga leg-stretch instead
+  of standing A-pose. The outfit is now charcoal and the backdrop
+  warm ivory (no grey wording near her hair), her hair colour is
+  weighted `(… hair:1.35)` plus a no-streaks tag in every shot,
+  and grey/gray/silver/white hair + streak negatives apply unless
+  her hair is intentionally pale. Long sleeves to the wrists and
+  top hem overlapping the waistband are weighted, full-body shots
+  weight standing straight in A-pose with both feet flat, and
+  negatives name bare arms/midriff, navel, hem gap, yoga pose,
+  stretching, one leg raised, bent leg, lunge, sitting, and
+  kneeling. Finished reference images (progress cards and set
+  gallery) now click-to-zoom into the same lightbox as the normal
+  galleries, Prev/Next stepping through the set.
+- **Why:** Chris spotted the grey streak, sleeveless/midriff
+  drift, and stretch pose in the evidence image, and asked for
+  gallery-style zoom on reference cards — quality of life during
+  use matters, and fitting inputs must be standing, covered, and
+  true to her hair colour.
+- **What/how (yoga outfit + per-shot Redo, same version):** the
+  reference outfit is now a plain grey opaque high-neck
+  long-sleeve fitted yoga top with full-length high-waist yoga
+  leggings instead of the tracksuit — tight-fitting, full
+  coverage, weighted `(fully clothed:1.4)`, negatives naming
+  topless, off-shoulder, pulled-down, cleavage, midriff, and
+  sheer variants. Each completed shot card (progress strip and
+  set gallery) gained a **Redo** button queueing just that shot
+  with a fresh seed at the locked 75% / Max recipe; status and
+  **Cancel redo** show on the card, cancel/failure keeps the old
+  image, and success replaces the set copy (same filename),
+  updates the manifest entry (gallery id, seed, redo count), and
+  moves the gallery reference label to the new image.
+- **Why:** Chris wanted the outfit to show her figure as much as
+  possible without being adult, so Auto Align reads her shape;
+  and one disobedient shot should cost one redo, not a whole set.
+- **What/how (docs):** README opening rewritten: Persona is built to
+  run locally on your own machine's resources or plug into remote
+  rendering hardware, switching back and forth easily with the
+  header Local / Remote switch (same characters/gallery, remote
+  costs tracked). One specific laptop's specs removed; honest local
+  requirements kept generically (6 GB VRAM-class GPU runs SDXL with
+  offloading at tuned defaults, slowly; more VRAM faster; Remote
+  for bigger hardware). README version history reversed to newest
+  first (this change log already was); maintenance rule above now
+  says new entries go at the top of the change log.
+- **Why:** Chris asked for the GitHub description to describe how
+  Persona is meant to be used — local or remote, easy switching —
+  rather than the machine it was first tuned on, and for update
+  info newest-first so readers meet the latest changes first.
+- **What/how (delete reference sets, same version):** **Delete set**
+  on each reference-set card and **Delete reference set** in the
+  set gallery open a confirm dialog with an unchecked-by-default
+  **Also delete the gallery originals** checkbox. Default delete
+  removes the set folder/manifest under
+  `data/reference_sets/<character>/<set>/` and strips the reference
+  labels from gallery entries, keeping the original images;
+  ticking the box deletes the gallery originals and files too,
+  except a protected character portrait/reference (skipped and
+  reported). Server validates both ids and that the resolved
+  folder sits inside the reference-set tree, and refuses to delete
+  a set that is still generating.
+- **Why:** Chris's first reference set came out wrong and there was
+  no way to remove a bad set — testing the pipeline needs a clean
+  way to throw a set away and rerun it.
+- **What/how (logo rework, same version):** the Persona mark
+  redrawn in bright gold linework with white-hot highlights on a
+  pure black background, replacing the muted navy version.
+  Regenerated at every size — favicon 16/32 PNG, multi-size ICO,
+  Apple touch 180, 192/512 PNG, the embedded data-URI fallbacks,
+  and the header logo — from a tight crop so the mask fills the
+  frame instead of floating in dark margins.
+- **Why:** Chris found the navy version worked but did not stand
+  out even when he knew what to look for; black with bright gold
+  punches through a crowded tab bar.
+- **What/how (reference-set retest hardening, same version):**
+  Chris's retest first shot held solo/studio/full-body but came out
+  topless with the top pulled down against a green-splatter
+  backdrop. Recipe strengthened: grey zip-up tracksuit jacket
+  zipped fully closed to the neck over a turtleneck, opaque thick
+  fabric, full-length tracksuit pants, arms relaxed at sides away
+  from clothing, weighted `(fully clothed:1.4)` and
+  `(jacket zipped to neck:1.3)`, background weighted plain
+  seamless light-grey studio sweep only. Negatives now name
+  topless, off-shoulder, pulled-down clothing, undressing, exposed
+  chest, cleavage, hands on/pulling clothing, open/unzipped
+  jacket, and green screen / splatter / textured / painted /
+  patterned backdrops; the SFW sanitizer strips those phrases from
+  edited shot prompts too. Identity audit: reference sets already
+  forced face-crop on, but the loose crop (top 45% / center 70%)
+  still included chest/shoulders from a waist-up portrait, letting
+  portrait composition drag; forced-SFW generation now always uses
+  a tight face-only crop (top 30% / center 60%) regardless of the
+  caller's crop flag.
+- **Why:** a soft fitted top is too easy for an adult-biased
+  checkpoint to "remove" — a closed jacket over a turtleneck with
+  hands away from it gives the model nothing to pull down, and
+  fitting inputs must be SFW by construction, not by luck.
 
 ### v0.20.6 — 2026-12-20
 - **What/how:** Persona logo/favicon: candidate 3 (mask half human
