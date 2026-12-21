@@ -19,7 +19,7 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.9**
+> **Version described: 0.20.10**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -68,7 +68,15 @@ status, the current version, a **Local Enabled / Remote Enabled**
 button that flips the image engine between this laptop and a rented
 box, and the SFW/adult switch (see below), so those are reachable
 from anywhere. A status line tells you in plain
-words what is happening or what went wrong.
+words what is happening or what went wrong. A small footer under
+every tab carries the shiny official bits: **© 2026 CereTech ·
+Omnius Persona**, the **MIT License**, and links to the Omnius
+**Terms of Service** and **Privacy Policy**
+(cere-tech.github.io/Omnius-Legal) and the GitHub repo, plus a
+Discord community note (invite coming soon — no public invite link
+yet, so it is plain text, not a dead link). In SFW mode the footer
+stays discreet: it reads just "© 2026 CereTech · Persona" and the
+Discord note hides, while the legal links remain.
 
 ---
 
@@ -300,7 +308,8 @@ its own, so it must never face the open internet), paste the tunnel
 address into Admin, test the connection, flip to Remote. A **cost
 ticker** shows elapsed time × your hourly rate as a reminder — by
 itself it does not stop the box or the billing.
-**JarvisLabs auto-pause** (Admin, under the engine controls) closes
+**JarvisLabs auto-pause** (Admin, just above the remote balance /
+Usage & rates sections) closes
 that gap for rented JarvisLabs GPUs: save your API key (stored only in
 `config.json`, never shown again or logged) and machine ID, choose idle
 minutes (default **10**), and tick the box. Persona watches generate /
@@ -803,7 +812,8 @@ instructed never to claim to be real people.
 
 **The chat model (bring your own):** Persona talks to any
 **OpenAI-compatible** endpoint you configure in **Admin** (Chat model settings, just
-above the remote balance / Usage & rates section) — base
+above the JarvisLabs auto-pause and remote balance / Usage & rates
+sections) — base
 URL, model name, and an API key only if your endpoint needs one
 (stored in `config.json`, never shown again, never logged). Examples:
 **Ollama** at `http://127.0.0.1:11434/v1`, **LM Studio** at
@@ -835,8 +845,33 @@ garments, animation), export a rigged **.glb**, import it here. Models
 are stored per character under `data/models/<character>/`, carry an
 SFW/NSFW flag, and SFW mode hides adult-flagged models server-side
 (list and file both). A built-in offline viewer (drag to orbit, scroll
-to zoom, simple shading — no downloads, works without internet) shows
-the mesh; textures/animation in the viewer come later.
+to zoom — no downloads, works without internet) renders the model
+**textured**: embedded skin/hair/clothing textures, normal and
+roughness maps, emissive, vertex colors, alpha (hair cards),
+double-sided materials, unlit materials, node transforms, rig bind
+pose (CPU skinning) and morph weights. **Textured / Clay /
+Wireframe** buttons switch shading, and a diagnostics panel under
+the viewer lists in plain English what the file contains — meshes,
+parts, triangles, materials, textures found embedded/external/
+missing — naming anything missing or approximated instead of
+showing blank shapes. Missing textures fall back to a distinct
+color per material. Animation playback comes later. (The old
+viewer shaded only flat base color; Humanoit materials carry a
+white factor plus a texture, so skin rendered blank — fixed
+v0.20.10.)
+
+**Assemble best-of reference set (v0.20.10).** When several sets
+each got different shots right, Sculpt's **Assemble best-of
+reference set** pieces one working set together: per shot slot
+(front/side/back/face front/face side, plus any custom slots from
+earlier sets) a picker grid shows that shot across **all** the
+character's sets with thumbnails, set date, and compliance score;
+any SFW gallery image can fill a slot instead. Chosen shots preview
+as cards, the set gets a name, and **Save assembled set** copies the
+files into a new set whose manifest records each shot's provenance
+(source set/shot or gallery image). It downloads as a Humanoit zip
+and deletes like a normal set — except gallery/source originals are
+never deleted with it, because its shots are shared copies.
 
 **Reference-set generator (v0.20.5).** Humanoit fitting
 (References → Photos → Auto Align) wants aligned views — front
@@ -1001,6 +1036,84 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.10 — 2026-12-21
+- **What/how (legal footer, same version):** a small footer under
+  every tab: © 2026 CereTech · Omnius Persona, MIT License link,
+  Terms of Service and Privacy Policy links
+  (https://cere-tech.github.io/Omnius-Legal/terms.html and
+  .../privacy.html — the unified Omnius-wide documents, openness
+  and transparency stance stated up front), GitHub repo link, and
+  a Discord community note (plain text, invite coming soon; no
+  public invite link exists yet). Links open in a new tab. SFW
+  mode keeps it discreet — "© 2026 CereTech · Persona", Discord
+  note hidden, legal links kept. **Why:** Chris asked to show off
+  the copyright/MIT and link the new official legal documents
+  from the app itself.
+- **What/how (Admin order, same version):** the **JarvisLabs
+  auto-pause** idle-watchdog section moved from under the engine
+  controls to just above the **Remote balance tracker** and
+  **Usage & rates** sections, so the rented-GPU idle/billing
+  controls sit together with the other cost controls. Settings,
+  buttons, and behavior unchanged. **Why:** Chris asked for the
+  idle stuff down with the rate/balance parts.
+- **What/how (robust Cancel + stuck-job recovery, same version):**
+  Cancel now actually interrupts: whole reference set
+  (**■ Cancel whole set** in Sculpt), per-shot (**■ Cancel shot**
+  on generating/queued shot cards — queued shot skipped, rendering
+  shot interrupted and the set moves on; redo cancel keeps the old
+  image), Generate candidate batches (**■ Cancel generation** +
+  per-card Cancel), and Continuous Stop all send ComfyUI
+  `POST /interrupt` + queue-delete and flag every polling loop to
+  raise a clean cancelled state (finished images stay, interrupted
+  shot/set marked cancelled). A stall watchdog tracks last progress
+  movement; frozen 3+ minutes (the stuck-at-99% case) shows a
+  banner offering **Cancel generation now** / **Force-reset
+  generation state** / Keep waiting. Admin gains **Force-reset
+  generation state**: interrupts ComfyUI and clears progress /
+  Continuous / reference-set state without restarting Persona or
+  ComfyUI (gallery/characters untouched; Restart engine remains
+  the next step if ComfyUI itself is wedged). **Why:** Chris had a
+  reference gen freeze at 99% — old cancel only set a flag checked
+  between shots, so a frozen render never reached it and restarting
+  everything looked like the only cure. It isn't anymore.
+- **What/how (Assemble best-of reference set, same version):**
+  Sculpt gains an assemble flow: per shot slot (the five defaults
+  plus custom slots seen in earlier sets) a picker grid of that shot
+  across all the character's reference sets — thumbnails, set
+  name/date, compliance score — or any SFW gallery image; preview
+  cards, name field, **Save assembled set** copies files into a new
+  set with per-shot provenance in the manifest, Humanoit zip
+  download, ★ assembled badge on its card. Deleting an assembled
+  set never deletes gallery/source originals (shared copies).
+  **Why:** Chris ran six reference sets against a rebellious
+  checkpoint and wanted to piece one accurate working set from the
+  parts. Partial sets allowed; adult-flagged gallery images refused
+  (reference sets are always SFW).
+- **What/how:** Sculpt GLB viewer rebuilt textured. It decodes
+  embedded (bufferView) and data-URI images, tries external texture
+  URIs and reports them missing by name when the sibling file is not
+  beside the GLB, and renders PBR base color factor × texture,
+  normal maps (screen-space tangent), metallic-roughness maps,
+  emissive, vertex colors, alpha MASK/BLEND, double-sided culling,
+  KHR_materials_unlit, specular-glossiness diffuse, texture
+  transforms, node scene-graph transforms, CPU skinning in bind
+  pose, morph-target weights, interleaved/normalized/sparse
+  accessors, hemisphere + key/fill lighting. **Textured / Clay /
+  Wireframe** mode buttons and a plain-English diagnostics panel
+  (meshes/parts/triangles/materials/textures embedded/external/
+  missing, per-material texture status, approximated extensions
+  named: KTX2/Basis, transmission, clearcoat, sheen…). Missing
+  textures get a distinct fallback color per material — never
+  blank. Package-v2 spec gains a `model/materials/` recipe folder
+  (author PBR maps incl. Tatami-estimated sets) so skin/material
+  detail survives exports that drop it. **Why:** Chris imported a
+  Humanoit GLB and most of it rendered blank — root cause was the
+  old viewer ignoring textures/UVs entirely (white baseColorFactor
+  + texture = blank pale shape). **Honest limits:** bind pose only
+  (no animation playback yet), KTX2/Basis textures need a
+  transcoder (named in diagnostics, fallback color shown), exotic
+  material extensions approximated.
 
 ### v0.20.9 — 2026-12-21
 - **What/how (NUCLEAR reference mode, same version):** Sculpt reference sets now default to Nuclear mode (toggle + extra auto-retries 0–3, default 2): every instruction weighted 1.4–1.6, exhaustive weighted negatives naming every known rebellion (dancing, tongue out, bamboo, archways, holding a camera, arms crossed, purple outfit…), backdrop/outfit/pose locked in text, pose-lock skeleton strength **1.0 across the full sampling range**, CFG 5.0 for obedience (identity 75% + Max unchanged). Each shot auto-retries with fresh seeds when a backdrop/framing compliance heuristic (edge uniformity + warm-ivory closeness + aspect, no vision model) scores it non-compliant, keeps the best candidate, early-stops when compliant; losers stay in the gallery, attempts/scores recorded in the manifest. **Why:** Chris asked to go nuclear — zero wiggle room. **Honest limit:** narrows disobedience to near zero, cannot make it impossible on a biased checkpoint; per-shot Redo (also nuclear) remains.

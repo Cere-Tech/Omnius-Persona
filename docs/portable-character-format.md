@@ -89,6 +89,19 @@ sourced locally by each receiver under their own licenses.
     hair/                  grooming data created by the author
     garments/              sewing patterns created by the author
     textures/              author's own textures
+    materials/             author's PBR material sets per part
+                           (skin/hair/garments): baseColor, normal,
+                           roughness, AO, emissive maps + material
+                           parameters (roughness/metallic factors,
+                           alpha mode, subsurface tint). Fills the
+                           gap when an editor export drops skin or
+                           material detail: the recipe carries the
+                           maps, import reapplies them locally.
+                           Maps may be authored, photographed, or
+                           estimated from one flat texture (e.g.
+                           Comfy Tatami, Apache-2.0, estimates
+                           base/normal/roughness/AO); origin and
+                           tool are recorded per set in LICENSES.md
     references/            front/side/back/face reference set
     clean.glb              clean-stack (MPFB/MakeHuman CC0) rigged
                            model fitted to the same measurements,
@@ -120,7 +133,10 @@ Receivers must be able to tell, without guessing, what they may share.
 
 ### Sharing guidance
 
-Share recipes, clean GLBs, author textures/patterns/references.
+Share recipes, clean GLBs, author textures/materials/patterns/
+references. Material maps estimated from the author's own images
+are the author's to share; maps extracted from restricted publisher
+packs are not — record origin per set.
 Do not share raw exports built on restricted publisher assets, or
 derivatives of them, unless those terms explicitly allow it.
 

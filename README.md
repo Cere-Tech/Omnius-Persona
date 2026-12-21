@@ -168,6 +168,50 @@ speed kills the fun.
 
 ## Version history (newest first)
 
+## Version 0.20.10 Sculpt viewer textures fixed + assemble best-of + robust cancel + legal footer
+
+**Legal footer:** every tab now ends with a small footer — © 2026
+CereTech · Omnius Persona, MIT License, [Terms of
+Service](https://cere-tech.github.io/Omnius-Legal/terms.html),
+[Privacy Policy](https://cere-tech.github.io/Omnius-Legal/privacy.html)
+(the unified Omnius-wide documents), GitHub, and a Discord
+community note (invite coming soon). SFW mode keeps it discreet
+("© 2026 CereTech · Persona", Discord note hidden).
+
+**Admin order:** JarvisLabs auto-pause (idle watchdog) now sits just
+above the Remote balance tracker and Usage & rates sections, with
+the other rented-GPU cost controls. Same settings and behavior.
+
+**Cancel that actually cancels:** reference sets (whole set or
+per-shot), Generate candidate batches, and Continuous Stop now
+interrupt ComfyUI immediately instead of waiting for the current
+image/shot — a render frozen at 99% can be cancelled in place,
+finished work stays, interrupted shots are marked cancelled. If
+progress freezes for 3+ minutes a stuck-job banner offers Cancel
+or Force-reset; Admin also has **Force-reset generation state**
+to clear stuck progress/Continuous/reference-set state without
+restarting anything.
+
+**Assemble best-of reference set:** Sculpt can piece one working
+reference set from the best shots across all of a character's sets
+(per-slot picker with thumbnails, set date, compliance score) or
+any SFW gallery image. Name it, save it, download the Humanoit
+zip; provenance is recorded per shot and deleting an assembled set
+never touches the source originals.
+
+The Sculpt GLB viewer now renders **textured** models: embedded
+skin/hair/clothing textures, normal/roughness maps, emissive, vertex
+colors, alpha, double-sided and unlit materials, node transforms,
+rig bind pose and morph weights, with **Textured / Clay /
+Wireframe** modes. A diagnostics panel under the viewer lists what
+the file contains and names any missing external textures (fix:
+export from Humanoit with textures embedded) or approximated
+extensions; missing textures fall back to a distinct color per
+material instead of blank white. Root cause of the old blank
+imports: the viewer ignored textures and shaded only the flat base
+color, which is white on textured Humanoit materials. Proof: badge
+**v0.20.10**, Sculpt viewer mode buttons + "Model contents" panel.
+
 ## Version 0.20.9 Gallery asset library + LoRA + General mode + JarvisLabs idle auto-pause
 
 **Nuclear reference mode:** Sculpt reference sets default to Nuclear — instructions weighted 1.4–1.6, exhaustive weighted negatives, pose lock 1.0 full-range, CFG 5.0, identity 75% + Max, automatic fresh-seed retries (default 2 extra, early-stop when the backdrop/framing check passes) keeping the best candidate. Toggle + retry count in Sculpt; Redo is nuclear too. Near-zero wiggle room, honestly not zero — Redo remains.

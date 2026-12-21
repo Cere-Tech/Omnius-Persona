@@ -123,9 +123,14 @@
   .refSetGallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
   .refSetGallery figure img{height:300px;cursor:zoom-in}
   .refSetDeleteBtn{margin-top:10px;background:#8c2f2f;color:#fff}
+  .assemblePick{cursor:pointer} .assemblePick:hover{outline:2px solid var(--acc)} .assemblePick.chosen{outline:3px solid #3a7}
+  .assemblePick img{height:180px}
   .modalOverlay{position:fixed;inset:0;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;z-index:80;padding:18px}
   .modalCard{background:#171a22;border:1px solid var(--line);border-radius:14px;max-width:480px;width:100%;padding:20px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
   .modalCard h3{margin:0 0 10px}
+  .appFooter{max-width:1400px;margin:0 auto;padding:14px 18px 24px;border-top:1px solid var(--line);color:var(--mut);font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+  .appFooter a{color:#c9c2ff;text-decoration:none} .appFooter a:hover{text-decoration:underline}
+  .appFooter a:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:3px}
 </style>
 </head>
 <body>
@@ -144,6 +149,13 @@
   <button id="nav-admin" onclick="setSection('admin')">Admin</button>
 </nav>
 <div id="statusBar"><div id="status" class="mut">Loading Persona…</div>
+    <div id="stallBanner" style="display:none;margin:10px 0;padding:12px;border:1px solid #b5892f;border-radius:10px;background:rgba(181,137,47,.14)">
+      <b>⚠ Generation looks stuck</b>
+      <div class="mut" id="stallText" style="margin:6px 0"></div>
+      <div class="row"><button id="stallCancelBtn" style="background:#8c2f2f;color:#fff">Cancel generation now</button>
+      <button class="secondary" id="stallForceBtn">Force-reset generation state</button>
+      <button class="secondary" id="stallDismissBtn">Keep waiting</button></div>
+    </div>
 <div id="versionBanner" style="display:none;margin-top:8px;background:#4a2c2c;border:1px solid #c0504d;border-radius:9px;padding:10px 12px;font-size:14px;line-height:1.5"></div></div>
 <div id="updateToast" role="status" aria-live="polite"></div>
 <main>
@@ -214,7 +226,7 @@
       <button id="chatSendBtn" style="width:100%;margin-top:8px;padding:13px;font-size:15px">Send</button>
       </div>
       </div>
-      <p class="mut">Chat model settings (endpoint, model, API key) live in <b>Admin</b>, just above the remote balance / Usage &amp; rates section. Until a model is configured there, replies are a clearly labeled demo echo.</p>
+      <p class="mut">Chat model settings (endpoint, model, API key) live in <b>Admin</b>, just above the JarvisLabs auto-pause and remote balance / Usage &amp; rates sections. Until a model is configured there, replies are a clearly labeled demo echo.</p>
       <div class="versionFooter">Version <span class="versionFooterText">v…</span></div>
     </div>
     <div class="section" id="section-generate">
@@ -227,9 +239,10 @@
       <div><label>Age appearance (21+)</label><input id="age" type="number" min="21" max="70" value="34"></div>
     </div>
     <button id="generate" style="width:100%;margin-top:12px;padding:14px;font-size:16px">Generate</button>
-    <button id="stopContinuous" style="display:none;width:100%;margin-top:8px;padding:12px;font-size:15px;background:#8c2f2f;color:#fff">■ Stop continuous generation</button>
+    <button id="cancelGenerate" style="display:none;width:100%;margin-top:8px;padding:12px;font-size:15px;background:#8c2f2f;color:#fff">■ Cancel generation</button>
+    <button id="stopContinuous" style="display:none;width:100%;margin-top:8px;padding:12px;font-size:15px;background:#8c2f2f;color:#fff">■ Stop continuous generation (interrupts current image)</button>
     <div class="spec" id="continuousStatus" style="display:none;margin-top:8px"></div>
-    <p class="mut">Candidates → <b>Continuous</b> keeps generating one image at a time with these settings until you press Stop (above), change the Candidates dropdown, or an error stops it. Blank seed = fresh random seed each image; a pinned seed counts up by one each round. <b>Auto-refine, Quality, the detailed-photos toggle, face-crop identity, hands-away, and vary-pose below apply to every Continuous image too</b> — auto-refine runs before the next round starts, so each finished image takes longer but lands polished.</p>
+    <p class="mut">Candidates → <b>Continuous</b> keeps generating one image at a time with these settings until you press Stop (above — it interrupts the current image immediately), change the Candidates dropdown, or an error stops it. A <b>Cancel generation</b> button appears during candidate batches too; cancelling interrupts ComfyUI at once, finished candidates stay in the gallery. Blank seed = fresh random seed each image; a pinned seed counts up by one each round. <b>Auto-refine, Quality, the detailed-photos toggle, face-crop identity, hands-away, and vary-pose below apply to every Continuous image too</b> — auto-refine runs before the next round starts, so each finished image takes longer but lands polished.</p>
     <label>Face identity spec (randomized to fight same-face)</label>
     <div class="spec" id="spec"></div>
     <div class="row" style="margin-top:8px">
@@ -392,7 +405,9 @@
       </div>
       <div id="sculptModelList" style="margin-top:10px"></div>
       <canvas id="sculptCanvas" width="640" height="480" style="width:100%;max-width:640px;background:#0d0f14;border:1px solid var(--line);border-radius:10px;margin-top:10px;touch-action:none"></canvas>
-      <p class="mut" id="sculptViewerNote">Drag to orbit, scroll to zoom. Built-in offline viewer (no downloads): shows mesh shape with simple shading; textures/animation arrive in a later version.</p>
+      <div class="row" style="margin-top:8px"><button type="button" id="sculptMode_textured" onclick="setSculptMode('textured')">Textured</button><button type="button" class="secondary" id="sculptMode_clay" onclick="setSculptMode('clay')">Clay</button><button type="button" class="secondary" id="sculptMode_wireframe" onclick="setSculptMode('wireframe')">Wireframe</button></div>
+      <p class="mut" id="sculptViewerNote">Drag to orbit, scroll to zoom. Built-in offline viewer (no downloads): embedded textures, skin/hair/clothing materials, rig bind pose, vertex colors and alpha are rendered; anything missing is named below instead of showing blank.</p>
+      <div class="detailBox" id="sculptDiag" style="margin-top:8px"></div>
       <h3>Reference set for Humanoit fitting</h3>
       <p class="mut">Humanoit's <b>References → Photos → Auto Align</b> wants aligned views nobody has lying around. This queues them: front full-body, side profile, back, face front, face profile — neutral background, even light, modest full-coverage fitted clothing, identity locked to her portrait (face-cropped). <b>Always SFW</b>, whatever mode you're in, because reference sets feed shareable 3D work. Shots generate one at a time; edit any instructions, untick any shot. Results are labeled in the gallery and saved as a set you can download as one zip for Humanoit.</p>
       <div id="refsetShots"></div>
@@ -403,9 +418,18 @@
       <p class="mut"><b>Locked cleanest-image recipe:</b> identity strength is fixed at <b>75%</b>, quality at <b>Max</b>, and <b>pose lock</b> (OpenPose ControlNet skeleton, strength 0.95) for every reference shot — the skeleton constrains her body to the alignment pose instead of relying on prompt wording. Pose lock needs the one-time <b>install_pose_lock.bat</b> download (about 774 MB); without it, sets still generate prompt-only and the status line says so. These are fitting inputs, so the studio uses the strongest clean recipe automatically rather than offering selectors that could weaken the set.</p>
       <div class="row" style="align-items:end">
         <button id="refsetStartBtn">Generate reference set</button>
-        <button class="secondary" id="refsetCancelBtn" disabled>Cancel queue</button>
+        <button class="secondary" id="refsetCancelBtn" disabled>■ Cancel whole set</button>
       </div>
-      <p class="mut" id="refsetStatus"></p>
+      <p class="mut" id="refsetStatus"></p><p class="mut">Stuck at 99%? <b>Cancel whole set</b> interrupts ComfyUI immediately (no waiting for the shot, no restarting Persona). Each shot card also has <b>Cancel shot</b> — cancelling one shot skips/interrupts just that shot and the set carries on. If progress freezes for 3+ minutes a stuck-job banner offers Cancel / Force-reset.</p>
+      <h3>Assemble best-of reference set</h3>
+      <p class="mut">Ran several sets and she rebelled differently in each? Piece together one working set: pick the best front, side, back, and face shots from <b>all</b> her existing sets — or any SFW gallery image — name it, and save it as its own set with a Humanoit download zip. Source sets and gallery originals are never changed or deleted by assembling.</p>
+      <div class="row" style="align-items:end"><button class="secondary" id="assembleLoadBtn" type="button">Load candidates for this character</button></div>
+      <div id="assembleSlots" style="margin-top:10px"></div>
+      <div id="assemblePicker"></div>
+      <label>Assembled set name</label>
+      <input id="assembleName" value="Best-of set" maxlength="80">
+      <div class="row" style="align-items:end;margin-top:8px"><button id="assembleSaveBtn" type="button" disabled>Save assembled set</button></div>
+      <p class="mut" id="assembleStatus"></p>
       <h3>Recipe bundle (package v2, planned)</h3>
       <p class="mut">Shared bundles will strip restricted publisher mesh/rig parts and carry the <b>recipe</b> instead — control values, measurements, hair/garment patterns, textures, references, Humanoit version — plus a clean-stack (MPFB CC0) GLB for instant viewing. On import, “Rebuild in Humanoit” restores the original locally. See the portable format spec.</p>
       <div class="row">
@@ -505,7 +529,7 @@
     <div class="section" id="section-admin">
       <div id="searchSlot-admin"></div>
       <h2>Admin</h2>
-      <p class="mut">User lookup at the top — results and account details open on the right. Order: check/download updates, manual Update, Update UI, engine controls, GitHub repository, keeper folder, chat model settings, then costs (remote balance + Usage &amp; rates).</p>
+      <p class="mut">User lookup at the top — results and account details open on the right. Order: check/download updates, manual Update, Update UI, engine controls, GitHub repository, keeper folder, chat model settings, JarvisLabs auto-pause, then costs (remote balance + Usage &amp; rates).</p>
       <label>Check for updates</label>
       <div class="row" style="margin-top:6px">
         <button class="secondary" id="updateCheckBtn">Check for updates</button>
@@ -533,7 +557,7 @@
       <label>Session cost ticker (placeholder estimate only)</label>
       <div class="row"><input id="remoteHourlyRate" type="number" min="0" step="0.01" placeholder="Hourly rate, e.g. 0.49" style="flex:1"></div>
       <div class="spec" id="remoteCostTicker">Remote session not started.</div>
-      <p class="mut">The ticker starts when you switch to Remote and estimates cost from your hourly rate. It is a reminder only — it does <b>not</b> stop the rented box or stop billing. JarvisLabs users: turn on <b>auto-pause</b> below and Persona pauses the rented GPU itself after your chosen idle minutes.</p>
+      <p class="mut">The ticker starts when you switch to Remote and estimates cost from your hourly rate. It is a reminder only — it does <b>not</b> stop the rented box or stop billing. JarvisLabs users: turn on <b>auto-pause</b> further down in Admin (just above the remote balance tracker) and Persona pauses the rented GPU itself after your chosen idle minutes.</p>
     </div>
     <div class="row" style="margin:8px 0">
       <button class="secondary" id="engineModeSave">Save engine settings</button>
@@ -541,6 +565,10 @@
     </div>
     <div class="spec" id="engineModeResult">Local engine: generation uses this laptop's ComfyUI at 127.0.0.1:8188.</div>
     <div class="spec" id="engineStatus" style="margin-top:8px">Checking engine…</div>
+    <label>Stuck generation recovery</label>
+    <p class="mut">If a generation freezes (e.g. stuck at 99%) and Cancel does not clear it, <b>Force-reset generation state</b> interrupts ComfyUI and clears Persona's progress / Continuous / reference-set state so you can generate again <b>without restarting anything</b>. Gallery and characters are untouched. If ComfyUI itself is wedged, Restart engine below is the next step.</p>
+    <div class="row"><button class="secondary" id="forceResetGen" style="background:#8c2f2f;color:#fff">Force-reset generation state</button></div>
+    <div class="spec" id="forceResetStatus" style="margin-top:8px">No force-reset needed yet.</div>
     <div class="row" style="margin-top:8px">
       <button class="secondary" id="engineLaunch">Launch engine</button>
       <button class="secondary" id="engineStop">Stop engine</button>
@@ -548,23 +576,6 @@
     </div>
     <p class="mut" id="engineLocalNote">Launch starts ComfyUI in low-VRAM mode and opens its black console window, same as the batch file. Stop ends that process and closes the window. Restart is handy after installing add-ons. <b>Update UI / restart dashboard</b> is above these engine controls.</p>
     <p class="mut">First image includes model loading and can take several minutes on a 6 GB card. Keep the laptop plugged in and close other GPU apps.</p>
-    <label>JarvisLabs auto-pause (rented GPU idle watchdog)</label>
-    <p class="mut">For a rented JarvisLabs GPU: Persona watches generate / chat / edit / Sculpt activity, and when <b>Remote</b> is selected and nothing has happened for your idle minutes (and no job is running), it pauses the instance for you. Compute billing stops; files under <code>/home</code> stay saved; storage still bills a little. Press <b>Resume</b> when you are back — waking takes a minute or two and models reload. Get your API key at <code>jarvislabs.ai/settings/api-keys</code> and the machine ID from your JarvisLabs dashboard. The key is stored only in <code>config.json</code> on this computer and is never shown again.</p>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="jarvisEnabled" style="width:auto"> Auto-pause the rented GPU when idle</label>
-    <div class="row" style="margin-top:6px">
-      <input id="jarvisMachineId" type="text" inputmode="numeric" placeholder="Machine ID, e.g. 12345" autocomplete="off" spellcheck="false" style="flex:1">
-      <input id="jarvisIdleMinutes" type="number" min="1" max="240" step="1" value="10" title="Idle minutes before auto-pause" style="flex:0 0 110px">
-    </div>
-    <label>JarvisLabs API key (stored in config.json, never shown again)</label>
-    <input id="jarvisApiKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key">
-    <div class="row" style="margin-top:8px">
-      <button class="secondary" id="jarvisSave">Save auto-pause settings</button>
-      <button class="secondary" id="jarvisPauseNow">Pause GPU now</button>
-      <button class="secondary" id="jarvisResume">Resume GPU</button>
-      <button class="secondary" id="jarvisCheck">Check GPU status</button>
-      <button class="secondary" id="jarvisKeyClear">Clear saved API key</button>
-    </div>
-    <div class="spec" id="jarvisStatus" style="margin-top:8px">JarvisLabs auto-pause not set up yet.</div>
       <label>GitHub repository</label>
       <div class="row"><input id="updateRepo" type="text" placeholder="Cere-Tech/Omnius-Persona" autocomplete="off" spellcheck="false" style="flex:1">
       <button class="secondary" id="updateRepoSave" style="flex:0 0 auto">Save repository</button></div>
@@ -587,6 +598,23 @@
         <button class="secondary" id="chatKeyClear">Clear saved API key</button>
       </div>
       <p class="mut" id="chatSettingsStatus"></p>
+    <label>JarvisLabs auto-pause (rented GPU idle watchdog)</label>
+    <p class="mut">For a rented JarvisLabs GPU: Persona watches generate / chat / edit / Sculpt activity, and when <b>Remote</b> is selected and nothing has happened for your idle minutes (and no job is running), it pauses the instance for you. Compute billing stops; files under <code>/home</code> stay saved; storage still bills a little. Press <b>Resume</b> when you are back — waking takes a minute or two and models reload. Get your API key at <code>jarvislabs.ai/settings/api-keys</code> and the machine ID from your JarvisLabs dashboard. The key is stored only in <code>config.json</code> on this computer and is never shown again.</p>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="jarvisEnabled" style="width:auto"> Auto-pause the rented GPU when idle</label>
+    <div class="row" style="margin-top:6px">
+      <input id="jarvisMachineId" type="text" inputmode="numeric" placeholder="Machine ID, e.g. 12345" autocomplete="off" spellcheck="false" style="flex:1">
+      <input id="jarvisIdleMinutes" type="number" min="1" max="240" step="1" value="10" title="Idle minutes before auto-pause" style="flex:0 0 110px">
+    </div>
+    <label>JarvisLabs API key (stored in config.json, never shown again)</label>
+    <input id="jarvisApiKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key">
+    <div class="row" style="margin-top:8px">
+      <button class="secondary" id="jarvisSave">Save auto-pause settings</button>
+      <button class="secondary" id="jarvisPauseNow">Pause GPU now</button>
+      <button class="secondary" id="jarvisResume">Resume GPU</button>
+      <button class="secondary" id="jarvisCheck">Check GPU status</button>
+      <button class="secondary" id="jarvisKeyClear">Clear saved API key</button>
+    </div>
+    <div class="spec" id="jarvisStatus" style="margin-top:8px">JarvisLabs auto-pause not set up yet.</div>
     <label>Remote balance tracker (estimate)</label>
     <div class="row">
       <input id="remoteBalanceInput" type="number" min="0" step="0.01" placeholder="Current balance $, e.g. 25" style="flex:1">
@@ -710,6 +738,18 @@
     <div id="adminRightResults"><p class="mut">Search by username / user ID on the left. Matching accounts appear here — click one to view its full details.</p></div>
   </section>
 </main>
+<footer class="appFooter" aria-label="Legal and project links">
+  <span id="footerBrand">© 2026 CereTech · Omnius Persona</span>
+  <span aria-hidden="true">·</span>
+  <a href="https://github.com/Cere-Tech/Omnius-Persona/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+  <span aria-hidden="true">·</span>
+  <a href="https://cere-tech.github.io/Omnius-Legal/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+  <span aria-hidden="true">·</span>
+  <a href="https://cere-tech.github.io/Omnius-Legal/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+  <span aria-hidden="true">·</span>
+  <a href="https://github.com/Cere-Tech/Omnius-Persona" target="_blank" rel="noopener noreferrer">GitHub</a>
+  <span id="footerDiscord"><span aria-hidden="true">·</span> Discord community <span class="mut">(invite coming soon)</span></span>
+</footer>
 <div id="lightbox" onclick="if(event.target===this)closeLightbox()">
   <img id="lbImg" alt="">
   <div class="lbBar"><button onclick="stepLightbox(-1)">← Prev</button><span id="lbCaption"></span><button id="lbFav" onclick="toggleFavorite(currentLightboxId,this)">☆ Favorite</button><button onclick="stepLightbox(1)">Next →</button><button onclick="closeLightbox()">Close ✕</button></div>
@@ -782,7 +822,7 @@ let jarvisState = null, jarvisLastStatus = null, jarvisFieldsLoaded = false;
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.9";
+const PAGE_VERSION = "0.20.10";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -1026,7 +1066,7 @@ function renderSculptRight(){
       const n = st.count ?? (st.shots||[]).length;
       return `<div class="refSetCard" onclick="openSculptSet(${i})" title="View this reference set">
         ${st.thumbnail_url ? `<img src="${esc(st.thumbnail_url)}" alt="">` : `<div class="noPortrait">No images yet</div>`}
-        <div class="charName">${esc(st.character_name||"Character")} — reference set</div>
+        <div class="charName">${esc(st.character_name||"Character")} — ${esc(st.name||"reference set")}${st.assembled?" ★ assembled":""}</div>
         <div class="mut">${esc(when)} · ${n} image${n===1?"":"s"}</div>
         <div class="mut">${(st.shots||[]).map(x=>esc(x.label)).join(", ")}</div>
         <button class="secondary refSetDeleteBtn" title="Delete this reference set" onclick="event.stopPropagation();askDeleteSculptSet(${i})">Delete set</button>
@@ -1045,7 +1085,7 @@ function openSculptSet(i){
   $("sculptSetGalleryView").style.display="";
   const when = st.created_at ? new Date(st.created_at*1000).toLocaleString() : st.set_id;
   const n = st.count ?? (st.shots||[]).length;
-  $("sculptSetGalleryTitle").textContent = `${st.character_name||"Character"} — reference set`;
+  $("sculptSetGalleryTitle").textContent = `${st.character_name||"Character"} — ${st.name||"reference set"}${st.assembled?" (assembled best-of)":""}`;
   $("sculptSetGalleryMeta").textContent = `${when} · ${n} image${n===1?"":"s"} · SFW fitting views for Humanoit References. Exit returns to characters + reference-set cards.`;
   $("sculptSetDownload").href = `/api/sculpt/reference-set/download?character_id=${encodeURIComponent(st.character_id)}&set_id=${encodeURIComponent(st.set_id)}`;
   renderSculptSetGallery();
@@ -1064,10 +1104,11 @@ function renderSculptSetGallery(){
       (busy ? `<br><span class="refShotStatus">${esc(status)} — ~${Math.round((live&&live.percent)||0)}%</span>` +
         `<div class="barWrap refShotBar"><div class="bar" style="width:${Math.max(0,Math.min(100,Math.round((live&&live.percent)||0)))}%"></div></div>` +
         (live&&live.phase?`<div class="mut refShotPhase">${esc(live.phase)}</div>`:"") +
-        ` <button class="secondary" onclick="cancelRefSet()">Cancel redo</button>`
+        ` <button class="secondary" onclick="cancelRefSet()">■ Cancel redo</button>`
         : status==="failed" || status==="cancelled" ? `<br><span class="refShotStatus">redo ${esc(status)} — old image kept</span>`
         : "") +
-      `<br><button class="secondary" ${redoing && rs.running ? "disabled" : ""} title="Regenerate just this shot with a new seed" onclick="redoRefShot('${esc(st.character_id)}','${esc(st.set_id)}','${esc(sh.id)}')">Redo</button></figcaption></figure>`;
+      (sh.source ? `<br><span class="mut">from ${sh.source.type==="gallery" ? "gallery image" : "set "+esc(sh.source.set_name||sh.source.set_id||"")}</span>` : "") +
+      (st.assembled ? "" : `<br><button class="secondary" ${redoing && rs.running ? "disabled" : ""} title="Regenerate just this shot with a new seed" onclick="redoRefShot('${esc(st.character_id)}','${esc(st.set_id)}','${esc(sh.id)}')">Redo</button>`) + `</figcaption></figure>`;
   }).join("")
     : `<p class="mut">This set has no finished images yet.</p>`;
 }
@@ -1152,99 +1193,443 @@ async function viewSculptModel(charId, file){
   try{
     const r = await fetch(`/api/models/${charId}/${encodeURIComponent(file)}`);
     if(!r.ok) throw new Error((await r.json()).error || r.status);
-    parseGLB(await r.arrayBuffer()); drawSculpt();
-    $("sculptViewerNote").textContent = `Viewing ${file} — drag to orbit, scroll to zoom. Simple shading; textures/animation later.`;
+    sculptGLTextures={}; await parseGLB(await r.arrayBuffer(), r.url); renderSculptDiag(); drawSculpt();
+    $("sculptViewerNote").textContent = `Viewing ${file} — drag to orbit, scroll to zoom. Textured / Clay / Wireframe below; contents and any missing textures are listed under the viewer.`;
   }catch(e){ $("sculptViewerNote").textContent = "Viewer: " + e.message; }
 }
-function parseGLB(buf){
+// ---- Sculpt GLB viewer (v0.20.10): textured PBR-ish offline WebGL ----
+// Root cause of the old blank models: the previous viewer ignored
+// textures/UVs entirely and shaded only baseColorFactor. Humanoit
+// skin/hair/clothing materials carry a white factor + a texture, so
+// they rendered as blank pale shapes. This viewer decodes embedded
+// (bufferView) and data-URI images, external URIs (reported missing
+// when the sibling file is not beside the GLB), node transforms,
+// CPU skinning (bind pose), morph weights, vertex colors, alpha
+// modes, double-sided materials, emissive, normal/roughness maps,
+// KHR_materials_unlit and specular-glossiness, with clay/wireframe
+// modes and a plain-English diagnostics panel. Anything it cannot
+// honor (KTX2/Basis, transmission, clearcoat…) is named in the
+// diagnostics instead of silently rendering blank.
+let sculptDiag = null, sculptMode = "textured", sculptImages = [];
+const SCULPT_FALLBACK = [[0.85,0.62,0.5],[0.45,0.6,0.85],[0.55,0.8,0.55],[0.85,0.75,0.45],[0.75,0.55,0.85],[0.5,0.8,0.8],[0.9,0.55,0.6],[0.65,0.7,0.5]];
+function sculptMat4Identity(){ return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; }
+function sculptMat4Mul(a,b){ const o=new Array(16).fill(0);
+  for(let c=0;c<4;c++) for(let r=0;r<4;r++) for(let k=0;k<4;k++) o[c*4+r]+=a[k*4+r]*b[c*4+k];
+  return o; }
+function sculptNodeLocal(node){
+  if(node.matrix) return node.matrix.slice();
+  const t=node.translation||[0,0,0], q=node.rotation||[0,0,0,1], s=node.scale||[1,1,1];
+  const [x,y,z,w]=q, x2=x+x,y2=y+y,z2=z+z;
+  const xx=x*x2,xy=x*y2,xz=x*z2,yy=y*y2,yz=y*z2,zz=z*z2,wx=w*x2,wy=w*y2,wz=w*z2;
+  return [(1-(yy+zz))*s[0],(xy+wz)*s[0],(xz-wy)*s[0],0,
+          (xy-wz)*s[1],(1-(xx+zz))*s[1],(yz+wx)*s[1],0,
+          (xz+wy)*s[2],(yz-wx)*s[2],(1-(xx+yy))*s[2],0,
+          t[0],t[1],t[2],1];
+}
+function sculptXform(m,v){ return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12],
+  m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13], m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]]; }
+function sculptXformDir(m,v){ return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2],
+  m[1]*v[0]+m[5]*v[1]+m[9]*v[2], m[2]*v[0]+m[6]*v[1]+m[10]*v[2]]; }
+
+async function parseGLB(buf, baseUrl){
   const dv = new DataView(buf);
-  if(dv.getUint32(0,true) !== 0x46546C67) throw new Error("not a GLB");
+  if(buf.byteLength<20 || dv.getUint32(0,true) !== 0x46546C67) throw new Error("not a GLB");
   let off = 12, json = null, bin = null;
-  while(off < buf.byteLength){
+  while(off + 8 <= buf.byteLength){
     const len = dv.getUint32(off,true), type = dv.getUint32(off+4,true);
     const chunk = buf.slice(off+8, off+8+len);
     if(type === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(chunk));
     else if(type === 0x004E4942) bin = chunk;
     off += 8 + len;
   }
-  const acc = i => { const a = json.accessors[i], v = json.bufferViews[a.bufferView];
-    const comp = {5126:Float32Array,5123:Uint16Array,5125:Uint32Array,5121:Uint8Array}[a.componentType];
-    const n = {SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type];
-    return {data:new comp(bin, (v.byteOffset||0)+(a.byteOffset||0), a.count*n), n, count:a.count}; };
-  sculptMeshes = []; let mn=[1e9,1e9,1e9], mx=[-1e9,-1e9,-1e9];
-  (json.meshes||[]).forEach(mesh => (mesh.primitives||[]).forEach(pr => {
-    if(pr.attributes.POSITION === undefined) return;
-    const pos = acc(pr.attributes.POSITION);
-    const nor = pr.attributes.NORMAL !== undefined ? acc(pr.attributes.NORMAL) : null;
-    let idx = pr.indices !== undefined ? acc(pr.indices).data : null;
-    if(idx && idx instanceof Uint32Array) idx = new Uint32Array(idx);
-    for(let i=0;i<pos.count;i++) for(let k=0;k<3;k++){ const v=pos.data[i*3+k]; mn[k]=Math.min(mn[k],v); mx[k]=Math.max(mx[k],v); }
-    let color = [0.75,0.72,0.8];
-    const mat = json.materials && json.materials[pr.material||0];
-    const bc = mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorFactor;
-    if(bc) color = bc.slice(0,3);
-    sculptMeshes.push({pos:pos.data, nor:nor?nor.data:null, idx, color});
-  }));
-  if(!sculptMeshes.length) throw new Error("no mesh geometry in GLB");
-  sculptCenter = mn.map((v,i)=>(v+mx[i])/2);
-  sculptScale = 2 / Math.max(...mx.map((v,i)=>v-mn[i]), 0.001);
-}
-let sculptGL = null, sculptProg = null;
-function drawSculpt(){
-  const cv = $("sculptCanvas"); if(!cv || !sculptMeshes.length) return;
-  if(!sculptGL){
-    sculptGL = cv.getContext("webgl", {antialias:true});
-    if(!sculptGL){ $("sculptViewerNote").textContent = "WebGL unavailable in this browser."; return; }
-    const vs = `attribute vec3 p; attribute vec3 n; varying float l; uniform mat4 m;
-      void main(){ gl_Position = m * vec4(p,1.0); vec3 nn = normalize(mat3(m) * n);
-      l = 0.35 + 0.65 * abs(nn.z); }`;
-    const fs = `precision mediump float; varying float l; uniform vec3 c;
-      void main(){ gl_FragColor = vec4(c * l, 1.0); }`;
-    const sh = (t,src)=>{ const x=sculptGL.createShader(t); sculptGL.shaderSource(x,src); sculptGL.compileShader(x); return x; };
-    sculptProg = sculptGL.createProgram();
-    sculptGL.attachShader(sculptProg, sh(sculptGL.VERTEX_SHADER, vs));
-    sculptGL.attachShader(sculptProg, sh(sculptGL.FRAGMENT_SHADER, fs));
-    sculptGL.linkProgram(sculptProg);
-    let drag = null;
-    cv.addEventListener("pointerdown", e=>{ drag=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId); });
-    cv.addEventListener("pointermove", e=>{ if(!drag) return;
-      sculptYaw += (e.clientX-drag[0])*0.01; sculptPitch += (e.clientY-drag[1])*0.01;
-      sculptPitch = Math.max(-1.4, Math.min(1.4, sculptPitch)); drag=[e.clientX,e.clientY]; drawSculpt(); });
-    cv.addEventListener("pointerup", ()=>drag=null);
-    cv.addEventListener("wheel", e=>{ e.preventDefault();
-      sculptDist = Math.max(1.2, Math.min(10, sculptDist * (e.deltaY>0?1.1:0.9))); drawSculpt(); }, {passive:false});
+  if(!json) throw new Error("GLB has no JSON chunk");
+  const diag = {meshes:0, primitives:0, triangles:0, materials:(json.materials||[]).length,
+    textures:(json.textures||[]).length, images:(json.images||[]).length,
+    embedded:0, external:0, missing:[], unsupported:[], skins:(json.skins||[]).length,
+    morphs:0, vertexColors:0, extensions:json.extensionsUsed||[], materialLines:[]};
+  // Accessor reader: all component types, interleaved stride,
+  // normalized integers, sparse overrides.
+  const acc = i => { const a=json.accessors[i]; if(!a) return null;
+    const n={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}[a.type]||1;
+    const types={5120:Int8Array,5121:Uint8Array,5122:Int16Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
+    const T=types[a.componentType]; if(!T) return null;
+    const out=new Float32Array(a.count*n);
+    if(a.bufferView!==undefined && bin){
+      const v=json.bufferViews[a.bufferView];
+      const stride=v.byteStride||T.BYTES_PER_ELEMENT*n;
+      const base=(v.byteOffset||0)+(a.byteOffset||0);
+      const bdv=new DataView(bin);
+      const read=(o)=>{ switch(a.componentType){
+        case 5120:return bdv.getInt8(o); case 5121:return bdv.getUint8(o);
+        case 5122:return bdv.getInt16(o,true); case 5123:return bdv.getUint16(o,true);
+        case 5125:return bdv.getUint32(o,true); default:return bdv.getFloat32(o,true); } };
+      const norm = a.normalized ? {5120:127,5121:255,5122:32767,5123:65535}[a.componentType] : 0;
+      for(let e=0;e<a.count;e++) for(let k=0;k<n;k++){
+        let val=read(base+e*stride+k*T.BYTES_PER_ELEMENT);
+        if(norm) val=Math.max(val/norm,-1);
+        out[e*n+k]=val; }
+    }
+    if(a.sparse && bin){ const sp=a.sparse;
+      const readPart=(part,count,compType,nn)=>{ const v=json.bufferViews[part.bufferView];
+        const TT={5120:Int8Array,5121:Uint8Array,5122:Int16Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[compType];
+        const bdv=new DataView(bin), base=(v.byteOffset||0)+(part.byteOffset||0), res=[];
+        for(let e=0;e<count*nn;e++){ const o=base+e*TT.BYTES_PER_ELEMENT;
+          res.push(compType===5120?bdv.getInt8(o):compType===5121?bdv.getUint8(o):
+            compType===5122?bdv.getInt16(o,true):compType===5123?bdv.getUint16(o,true):
+            compType===5125?bdv.getUint32(o,true):bdv.getFloat32(o,true)); }
+        return res; };
+      const si=readPart(sp.indices,sp.count,sp.indices.componentType,1);
+      const sv=readPart(sp.values,sp.count,a.componentType,n);
+      si.forEach((idx,e)=>{ for(let k=0;k<n;k++) out[idx*n+k]=sv[e*n+k]; }); }
+    return {data:out,n,count:a.count}; };
+
+  // Images: embedded bufferView, data URI, or external URI.
+  sculptImages = [];
+  for(let i=0;i<(json.images||[]).length;i++){
+    const img=json.images[i]; let entry={name:img.name||("image "+i), status:"missing", bitmap:null, source:""};
+    try{
+      let blob=null;
+      if(img.bufferView!==undefined && bin){
+        const v=json.bufferViews[img.bufferView];
+        blob=new Blob([bin.slice(v.byteOffset||0,(v.byteOffset||0)+v.byteLength)],
+          {type:img.mimeType||"image/png"});
+        entry.source="embedded in the GLB"; diag.embedded++;
+      } else if(img.uri && img.uri.startsWith("data:")){
+        blob=await (await fetch(img.uri)).blob();
+        entry.source="embedded data URI"; diag.embedded++;
+      } else if(img.uri){
+        entry.source="external file "+img.uri; diag.external++;
+        const url = baseUrl ? new URL(img.uri, baseUrl).href : img.uri;
+        const r = await fetch(url);
+        if(r.ok) blob=await r.blob();
+        else diag.missing.push(img.uri+" (not beside the GLB — re-export with textures embedded)");
+      }
+      if(blob){
+        if(/ktx|basis/i.test(img.mimeType||"") || /\.ktx2?$/i.test(img.uri||"")){
+          entry.status="unsupported"; diag.unsupported.push(entry.name+": KTX2/Basis texture (needs a transcoder; fallback color shown)");
+        } else if(typeof createImageBitmap==="function"){
+          entry.bitmap=await createImageBitmap(blob); entry.status="ok";
+        } else if(typeof Image!=="undefined" && typeof URL!=="undefined" && URL.createObjectURL){
+          entry.bitmap=await new Promise((res,rej)=>{ const im=new Image();
+            im.onload=()=>res(im); im.onerror=rej; im.src=URL.createObjectURL(blob); });
+          entry.status="ok";
+        } else { entry.status="present"; } // headless test env: bytes verified
+      }
+    }catch(e){ entry.status="missing"; diag.missing.push(entry.name+": "+e.message); }
+    sculptImages.push(entry);
   }
-  const gl = sculptGL; gl.viewport(0,0,cv.width,cv.height);
-  gl.enable(gl.DEPTH_TEST); gl.clearColor(0.05,0.06,0.08,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const texImage = t => { if(!t || t.index===undefined) return null;
+    const tex=(json.textures||[])[t.index]; if(!tex) return null;
+    const src = tex.source!==undefined ? tex.source :
+      (tex.extensions && tex.extensions.KHR_texture_basisu ? tex.extensions.KHR_texture_basisu.source : undefined);
+    if(src===undefined) return null;
+    const im=sculptImages[src];
+    return (im && (im.status==="ok"||im.status==="present")) ? src : null; };
+  const texTransform = t => { const e=t&&t.extensions&&t.extensions.KHR_texture_transform;
+    return e ? {offset:e.offset||[0,0], rotation:e.rotation||0, scale:e.scale||[1,1]} : null; };
+
+  const resolveMaterial = (mi, primIdx) => {
+    const mat=(json.materials||[])[mi];
+    const fb=SCULPT_FALLBACK[(mi===undefined?primIdx:mi)%SCULPT_FALLBACK.length];
+    if(!mat) return {name:"(no material)", base:[...fb,1], fallback:true, alphaMode:"OPAQUE",
+      doubleSided:true, roughness:0.85, metallic:0, emissive:[0,0,0], unlit:false};
+    const pbr=mat.pbrMetallicRoughness||{};
+    const sg=mat.extensions&&mat.extensions.KHR_materials_pbrSpecularGlossiness;
+    const baseTex=texImage(pbr.baseColorTexture||(sg&&sg.diffuseTexture));
+    let base=(pbr.baseColorFactor||(sg&&sg.diffuseFactor)||[1,1,1,1]).slice();
+    while(base.length<4) base.push(1);
+    const wantsTex=!!(pbr.baseColorTexture||(sg&&sg.diffuseTexture));
+    const fallback = wantsTex && baseTex===null;
+    if(fallback) base=[...fb, base[3]]; // never blank: distinct color per material
+    const ext=mat.extensions||{};
+    ["KHR_materials_transmission","KHR_materials_clearcoat","KHR_materials_sheen",
+     "KHR_materials_iridescence","KHR_materials_volume"].forEach(k=>{
+      if(ext[k]) diag.unsupported.push((mat.name||"material")+": "+k.replace("KHR_materials_","")+" approximated"); });
+    return {name:mat.name||("material "+mi), base, baseTex, fallback,
+      normalTex:texImage(mat.normalTexture), normalScale:(mat.normalTexture&&mat.normalTexture.scale)||1,
+      mrTex:texImage(pbr.metallicRoughnessTexture),
+      emissiveTex:texImage(mat.emissiveTexture),
+      emissive:mat.emissiveFactor||[0,0,0],
+      roughness:pbr.roughnessFactor!==undefined?pbr.roughnessFactor:1,
+      metallic:pbr.metallicFactor!==undefined?pbr.metallicFactor:1,
+      alphaMode:mat.alphaMode||"OPAQUE", alphaCutoff:mat.alphaCutoff!==undefined?mat.alphaCutoff:0.5,
+      doubleSided:!!mat.doubleSided, unlit:!!ext.KHR_materials_unlit,
+      transform:texTransform(pbr.baseColorTexture),
+      sampler:(()=>{ const t=pbr.baseColorTexture; if(!t) return null;
+        const tex=(json.textures||[])[t.index];
+        return tex&&tex.sampler!==undefined?(json.samplers||[])[tex.sampler]:null; })()};
+  };
+
+  // Scene graph: world transforms for every node.
+  const world=[]; const nodeMesh=[];
+  const visit=(ni,parent)=>{ const node=(json.nodes||[])[ni]; if(!node) return;
+    const w=sculptMat4Mul(parent, sculptNodeLocal(node)); world[ni]=w;
+    if(node.mesh!==undefined) nodeMesh.push({node:ni, mesh:node.mesh, skin:node.skin, world:w, weights:node.weights});
+    (node.children||[]).forEach(c=>visit(c,w)); };
+  const scene=(json.scenes||[])[json.scene||0];
+  if(scene) (scene.nodes||[]).forEach(n=>visit(n,sculptMat4Identity()));
+  if(!nodeMesh.length) (json.meshes||[]).forEach((m,i)=>nodeMesh.push({node:-1,mesh:i,world:sculptMat4Identity()}));
+
+  sculptMeshes=[]; let mn=[1e9,1e9,1e9], mx=[-1e9,-1e9,-1e9];
+  nodeMesh.forEach(nm=>{
+    const mesh=(json.meshes||[])[nm.mesh]; if(!mesh) return; diag.meshes++;
+    // Skinning matrices (bind pose): jointWorld * inverseBind.
+    let jointMats=null;
+    if(nm.skin!==undefined && (json.skins||[])[nm.skin]){
+      const skin=json.skins[nm.skin];
+      const ibm=skin.inverseBindMatrices!==undefined?acc(skin.inverseBindMatrices):null;
+      jointMats=skin.joints.map((j,ji)=>{
+        const inv=ibm?Array.from(ibm.data.slice(ji*16,ji*16+16)):sculptMat4Identity();
+        return sculptMat4Mul(world[j]||sculptMat4Identity(), inv); });
+    }
+    (mesh.primitives||[]).forEach((pr,pi)=>{
+      if(pr.attributes.POSITION===undefined) return;
+      if(pr.mode!==undefined && pr.mode!==4){ diag.unsupported.push("primitive mode "+pr.mode+" skipped (not triangles)"); return; }
+      const posA=acc(pr.attributes.POSITION); if(!posA) return;
+      const norA=pr.attributes.NORMAL!==undefined?acc(pr.attributes.NORMAL):null;
+      const uvA=pr.attributes.TEXCOORD_0!==undefined?acc(pr.attributes.TEXCOORD_0):null;
+      const colA=pr.attributes.COLOR_0!==undefined?acc(pr.attributes.COLOR_0):null;
+      if(colA) diag.vertexColors++;
+      const pos=new Float32Array(posA.data), nor=norA?new Float32Array(norA.data):null;
+      // Morph targets.
+      const weights=nm.weights||mesh.weights||[];
+      (pr.targets||[]).forEach((tg,ti)=>{ const w=weights[ti]||0; if(!w) return; diag.morphs++;
+        if(tg.POSITION!==undefined){ const d=acc(tg.POSITION);
+          for(let i=0;i<pos.length;i++) pos[i]+=d.data[i]*w; }
+        if(tg.NORMAL!==undefined && nor){ const d=acc(tg.NORMAL);
+          for(let i=0;i<nor.length;i++) nor[i]+=d.data[i]*w; } });
+      // Skinning or node transform, baked to world space.
+      const jA=pr.attributes.JOINTS_0!==undefined?acc(pr.attributes.JOINTS_0):null;
+      const wA=pr.attributes.WEIGHTS_0!==undefined?acc(pr.attributes.WEIGHTS_0):null;
+      for(let i=0;i<posA.count;i++){
+        let p=[pos[i*3],pos[i*3+1],pos[i*3+2]];
+        let n=nor?[nor[i*3],nor[i*3+1],nor[i*3+2]]:[0,0,1];
+        if(jointMats && jA && wA){
+          let sp=[0,0,0], sn=[0,0,0];
+          for(let k=0;k<4;k++){ const w=wA.data[i*4+k]; if(!w) continue;
+            const jm=jointMats[jA.data[i*4+k]]; if(!jm) continue;
+            const tp=sculptXform(jm,p), tn=sculptXformDir(jm,n);
+            for(let a=0;a<3;a++){ sp[a]+=tp[a]*w; sn[a]+=tn[a]*w; } }
+          p=sp; n=sn;
+        } else { p=sculptXform(nm.world,p); n=sculptXformDir(nm.world,n); }
+        pos[i*3]=p[0]; pos[i*3+1]=p[1]; pos[i*3+2]=p[2];
+        if(nor){ const l=Math.hypot(n[0],n[1],n[2])||1;
+          nor[i*3]=n[0]/l; nor[i*3+1]=n[1]/l; nor[i*3+2]=n[2]/l; }
+        for(let k=0;k<3;k++){ mn[k]=Math.min(mn[k],p[k]); mx[k]=Math.max(mx[k],p[k]); }
+      }
+      let idx=null;
+      if(pr.indices!==undefined){ const ia=acc(pr.indices);
+        idx=new Uint32Array(ia.count); for(let i=0;i<ia.count;i++) idx[i]=ia.data[i]; }
+      diag.primitives++; diag.triangles+=Math.floor((idx?idx.length:posA.count)/3);
+      const material=resolveMaterial(pr.material, pi);
+      sculptMeshes.push({pos, nor, uv:uvA?uvA.data:null,
+        vcolor:colA?{data:colA.data,n:colA.n}:null, idx, material,
+        name:(mesh.name||("mesh "+nm.mesh))});
+    });
+  });
+  if(!sculptMeshes.length) throw new Error("no mesh geometry in GLB");
+  // Per-material diagnostics in plain English.
+  const seen=new Set();
+  sculptMeshes.forEach(m=>{ const mt=m.material; if(seen.has(mt.name)) return; seen.add(mt.name);
+    const bits=[];
+    bits.push(mt.baseTex!==null&&mt.baseTex!==undefined?"texture ✓":(mt.fallback?"texture MISSING → fallback color":"flat color"));
+    if(mt.normalTex!==null&&mt.normalTex!==undefined) bits.push("normal map ✓");
+    if(mt.emissiveTex!==null&&mt.emissiveTex!==undefined) bits.push("emissive ✓");
+    if(mt.alphaMode!=="OPAQUE") bits.push(mt.alphaMode.toLowerCase()+" alpha");
+    if(mt.unlit) bits.push("unlit");
+    diag.materialLines.push(mt.name+": "+bits.join(", ")); });
+  sculptCenter=mn.map((v,i)=>(v+mx[i])/2);
+  sculptScale=2/Math.max(...mx.map((v,i)=>v-mn[i]),0.001);
+  sculptDiag=diag;
+  return diag;
+}
+function renderSculptDiag(){
+  const box=$("sculptDiag"); if(!box) return;
+  if(!sculptDiag){ box.innerHTML=""; return; }
+  const d=sculptDiag;
+  const texLine = d.images===0 ? "no textures in this file (flat colors only)" :
+    `${d.embedded} embedded, ${d.external} external, ${d.missing.length} missing`;
+  box.innerHTML = `<b>Model contents:</b> ${d.meshes} mesh${d.meshes===1?"":"es"}, ` +
+    `${d.primitives} part${d.primitives===1?"":"s"}, ${d.triangles.toLocaleString()} triangles, ` +
+    `${d.materials} material${d.materials===1?"":"s"}, ${d.textures} texture${d.textures===1?"":"s"} (${texLine})` +
+    (d.skins?`, ${d.skins} rig/skin${d.skins===1?"":"s"} (bind pose shown)`:"") +
+    (d.vertexColors?`, vertex colors on ${d.vertexColors} part(s)`:"") + ".<br>" +
+    d.materialLines.map(l=>esc(l)).join("<br>") +
+    (d.missing.length?`<br><b>Missing:</b> ${d.missing.map(esc).join("; ")}. ` +
+      `Fix: in Humanoit export with textures embedded in the .glb, or keep the texture files beside it.`:"") +
+    (d.unsupported.length?`<br><b>Approximated:</b> ${[...new Set(d.unsupported)].map(esc).join("; ")}.`:"");
+}
+function setSculptMode(mode){ sculptMode=mode;
+  ["textured","clay","wireframe"].forEach(m=>{ const b=$("sculptMode_"+m);
+    if(b) b.className = m===mode ? "" : "secondary"; });
+  drawSculpt(); }
+
+let sculptGL=null, sculptProg=null, sculptGLTextures={};
+function sculptUploadTexture(gl, imageIdx, sampler){
+  const key=imageIdx; if(sculptGLTextures[key]) return sculptGLTextures[key];
+  const im=sculptImages[imageIdx]; if(!im||!im.bitmap) return null;
+  const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im.bitmap);
+  const w=im.bitmap.width||im.bitmap.naturalWidth||0, h=im.bitmap.height||im.bitmap.naturalHeight||0;
+  const pot=w&&h&&((w&(w-1))===0)&&((h&(h-1))===0);
+  const wrap=v=>v===33071?gl.CLAMP_TO_EDGE:(v===33648?gl.MIRRORED_REPEAT:gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,pot&&sampler?wrap(sampler.wrapS):gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,pot&&sampler?wrap(sampler.wrapT):gl.CLAMP_TO_EDGE);
+  if(pot){ gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  } else gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  sculptGLTextures[key]=tex; return tex;
+}
+function drawSculpt(){
+  const cv=$("sculptCanvas"); if(!cv||!sculptMeshes.length) return;
+  if(!sculptGL){
+    sculptGL=cv.getContext("webgl",{antialias:true,alpha:false});
+    if(!sculptGL){ $("sculptViewerNote").textContent="WebGL unavailable in this browser."; return; }
+    sculptGL.getExtension("OES_element_index_uint");
+    sculptGL.getExtension("OES_standard_derivatives");
+    const vs=`attribute vec3 p; attribute vec3 n; attribute vec2 uv; attribute vec4 vc;
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec4 vVc;
+      uniform mat4 m; uniform mat4 model;
+      void main(){ vec4 wp=model*vec4(p,1.0); vP=wp.xyz;
+        vN=normalize(mat3(model)*n); vUv=uv; vVc=vc; gl_Position=m*vec4(p,1.0); }`;
+    const fs=`#extension GL_OES_standard_derivatives : enable
+      precision highp float;
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec4 vVc;
+      uniform vec4 base; uniform vec3 emissive; uniform float rough; uniform float metal;
+      uniform float alphaCutoff; uniform int alphaMode; uniform int unlit; uniform int mode;
+      uniform sampler2D map0; uniform sampler2D mapN; uniform sampler2D mapMR; uniform sampler2D mapE;
+      uniform int hasMap; uniform int hasNormal; uniform int hasMR; uniform int hasEmissive;
+      uniform float normalScale; uniform vec2 uvOffset; uniform vec2 uvScale; uniform float uvRot;
+      vec2 xuv(vec2 uv){ float c=cos(uvRot),s=sin(uvRot);
+        return uvOffset + mat2(c,-s,s,c)*(uv*uvScale); }
+      vec3 perturb(vec3 N, vec3 pos, vec2 uv){
+        vec3 q0=dFdx(pos), q1=dFdy(pos); vec2 st0=dFdx(uv), st1=dFdy(uv);
+        vec3 S=normalize(q0*st1.t-q1*st0.t); vec3 T=normalize(-q0*st1.s+q1*st0.s);
+        vec3 mapN=texture2D(mapN,uv).xyz*2.0-1.0; mapN.xy*=normalScale;
+        return normalize(mat3(S,T,N)*mapN); }
+      void main(){
+        vec2 uv=xuv(vUv);
+        vec4 albedo=base*vVc;
+        if(mode==0 && hasMap==1) albedo*=texture2D(map0,uv);
+        if(mode==1) albedo=vec4(0.72,0.70,0.68,1.0);
+        if(mode==2) albedo=vec4(0.55,0.75,0.95,1.0);
+        if(alphaMode==1 && albedo.a<alphaCutoff) discard;
+        vec3 N=normalize(vN); if(!gl_FrontFacing) N=-N;
+        if(mode==0 && hasNormal==1) N=perturb(N,vP,uv);
+        float rgh=rough; float met=metal;
+        if(mode==0 && hasMR==1){ vec4 mr=texture2D(mapMR,uv); rgh*=mr.g; met*=mr.b; }
+        vec3 V=normalize(vec3(0.0,0.0,1.0)-vP*0.0+vec3(0.0,0.0,3.0));
+        vec3 L1=normalize(vec3(0.5,0.8,0.9)); vec3 L2=normalize(vec3(-0.6,0.2,0.5));
+        float d1=max(dot(N,L1),0.0), d2=max(dot(N,L2),0.0);
+        float hemi=0.5+0.5*N.y;
+        vec3 light=vec3(0.32)+vec3(0.28)*hemi+vec3(0.85)*d1+vec3(0.30)*d2;
+        vec3 H=normalize(L1+V);
+        float spec=pow(max(dot(N,H),0.0), mix(8.0,90.0,1.0-rgh))*(0.04+0.5*met)*(1.0-rgh*0.7);
+        vec3 col=albedo.rgb*light + spec*vec3(1.0);
+        if(mode==0){ col+=emissive; if(hasEmissive==1) col+=texture2D(mapE,uv).rgb; }
+        if(unlit==1 && mode==0) col=albedo.rgb;
+        col=pow(col, vec3(0.92));
+        gl_FragColor=vec4(col, albedo.a); }`;
+    const sh=(t,src)=>{ const x=sculptGL.createShader(t); sculptGL.shaderSource(x,src);
+      sculptGL.compileShader(x);
+      if(!sculptGL.getShaderParameter(x,sculptGL.COMPILE_STATUS))
+        console.warn("sculpt shader", sculptGL.getShaderInfoLog(x));
+      return x; };
+    sculptProg=sculptGL.createProgram();
+    sculptGL.attachShader(sculptProg,sh(sculptGL.VERTEX_SHADER,vs));
+    sculptGL.attachShader(sculptProg,sh(sculptGL.FRAGMENT_SHADER,fs));
+    sculptGL.linkProgram(sculptProg);
+    let drag=null;
+    cv.addEventListener("pointerdown",e=>{ drag=[e.clientX,e.clientY]; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove",e=>{ if(!drag) return;
+      sculptYaw+=(e.clientX-drag[0])*0.01; sculptPitch+=(e.clientY-drag[1])*0.01;
+      sculptPitch=Math.max(-1.4,Math.min(1.4,sculptPitch)); drag=[e.clientX,e.clientY]; drawSculpt(); });
+    cv.addEventListener("pointerup",()=>drag=null);
+    cv.addEventListener("wheel",e=>{ e.preventDefault();
+      sculptDist=Math.max(1.2,Math.min(10,sculptDist*(e.deltaY>0?1.1:0.9))); drawSculpt(); },{passive:false});
+  }
+  const gl=sculptGL; gl.viewport(0,0,cv.width,cv.height);
+  gl.enable(gl.DEPTH_TEST); gl.clearColor(0.05,0.06,0.08,1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.useProgram(sculptProg);
-  const cy=Math.cos(sculptYaw), sy=Math.sin(sculptYaw), cp=Math.cos(sculptPitch), sp=Math.sin(sculptPitch);
-  const f=1/Math.tan(0.35), asp=cv.width/cv.height, near=0.01, far=100;
-  // column-major: perspective * translate(0,0,-dist) * rotX(pitch) * rotY(yaw) * scale * translate(-center)
+  const cy=Math.cos(sculptYaw),sy=Math.sin(sculptYaw),cp=Math.cos(sculptPitch),sp=Math.sin(sculptPitch);
+  const f=1/Math.tan(0.35),asp=cv.width/cv.height,near=0.01,far=100;
   const R=[cy,sp*sy,-cp*sy,0, 0,cp,sp,0, sy,-sp*cy,cp*cy,0, 0,0,0,1];
-  const sc=sculptScale, c=sculptCenter;
+  const sc=sculptScale,c=sculptCenter;
   const M=[R[0]*sc,R[1]*sc,R[2]*sc,0, R[4]*sc,R[5]*sc,R[6]*sc,0, R[8]*sc,R[9]*sc,R[10]*sc,0,
     -(R[0]*c[0]+R[4]*c[1]+R[8]*c[2])*sc, -(R[1]*c[0]+R[5]*c[1]+R[9]*c[2])*sc,
-    -(R[2]*c[0]+R[6]*c[1]+R[10]*c[2])*sc - sculptDist, 1];
+    -(R[2]*c[0]+R[6]*c[1]+R[10]*c[2])*sc-sculptDist, 1];
   const P=[f/asp,0,0,0, 0,f,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0];
-  const mul=(a,b)=>{ const o=new Array(16).fill(0);
-    for(let col=0;col<4;col++) for(let row=0;row<4;row++)
-      for(let k=0;k<4;k++) o[col*4+row]+=a[k*4+row]*b[col*4+k]; return o; };
-  gl.uniformMatrix4fv(gl.getUniformLocation(sculptProg,"m"), false, mul(P,M));
-  const pLoc=gl.getAttribLocation(sculptProg,"p"), nLoc=gl.getAttribLocation(sculptProg,"n");
-  sculptMeshes.forEach(mesh=>{
-    const mk=(data,loc,size)=>{ const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b);
-      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0); };
-    mk(mesh.pos,pLoc,3);
-    mk(mesh.nor || new Float32Array(mesh.pos.length), nLoc, 3);
-    gl.uniform3fv(gl.getUniformLocation(sculptProg,"c"), mesh.color);
-    if(mesh.idx){ const b=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);
-      const idx = mesh.idx instanceof Uint32Array ? mesh.idx : new Uint16Array(mesh.idx);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-      gl.drawElements(gl.TRIANGLES, idx.length, idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
-    } else gl.drawArrays(gl.TRIANGLES, 0, mesh.pos.length/3);
+  gl.uniformMatrix4fv(gl.getUniformLocation(sculptProg,"m"),false,sculptMat4Mul(P,M));
+  gl.uniformMatrix4fv(gl.getUniformLocation(sculptProg,"model"),false,M);
+  const U=n=>gl.getUniformLocation(sculptProg,n);
+  const A=n=>gl.getAttribLocation(sculptProg,n);
+  const modeNum=sculptMode==="clay"?1:(sculptMode==="wireframe"?2:0);
+  gl.uniform1i(U("mode"),modeNum);
+  const ordered=[...sculptMeshes].sort((a,b)=>
+    (a.material.alphaMode==="BLEND"?1:0)-(b.material.alphaMode==="BLEND"?1:0));
+  ordered.forEach(mesh=>{
+    const mt=mesh.material;
+    const bind=(data,loc,size,fallback)=>{
+      if(loc<0) return;
+      const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b);
+      gl.bufferData(gl.ARRAY_BUFFER,data||fallback,gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0); };
+    const nVerts=mesh.pos.length/3;
+    bind(mesh.pos,A("p"),3);
+    bind(mesh.nor,A("n"),3,new Float32Array(mesh.pos.length).map((_,i)=>i%3===2?1:0));
+    bind(mesh.uv,A("uv"),2,new Float32Array(nVerts*2));
+    let vc=null;
+    if(mesh.vcolor){ vc=new Float32Array(nVerts*4);
+      for(let i=0;i<nVerts;i++){ for(let k=0;k<4;k++)
+        vc[i*4+k]=k<mesh.vcolor.n?mesh.vcolor.data[i*mesh.vcolor.n+k]:1; } }
+    bind(vc,A("vc"),4,new Float32Array(nVerts*4).fill(1));
+    gl.uniform4fv(U("base"),mt.base);
+    gl.uniform3fv(U("emissive"),mt.emissive||[0,0,0]);
+    gl.uniform1f(U("rough"),mt.roughness); gl.uniform1f(U("metal"),mt.metallic);
+    gl.uniform1f(U("alphaCutoff"),mt.alphaCutoff);
+    gl.uniform1i(U("alphaMode"),mt.alphaMode==="MASK"?1:(mt.alphaMode==="BLEND"?2:0));
+    gl.uniform1i(U("unlit"),mt.unlit?1:0);
+    gl.uniform1f(U("normalScale"),mt.normalScale||1);
+    const tr=mt.transform;
+    gl.uniform2fv(U("uvOffset"),tr?tr.offset:[0,0]);
+    gl.uniform2fv(U("uvScale"),tr?tr.scale:[1,1]);
+    gl.uniform1f(U("uvRot"),tr?tr.rotation:0);
+    const bindTex=(unit,uniform,flag,imgIdx)=>{
+      gl.uniform1i(U(flag),0); gl.uniform1i(U(uniform),unit);
+      if(imgIdx===null||imgIdx===undefined) return;
+      const tex=sculptUploadTexture(gl,imgIdx,mt.sampler); if(!tex) return;
+      gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.uniform1i(U(flag),1); };
+    bindTex(0,"map0","hasMap",mt.baseTex);
+    bindTex(1,"mapN","hasNormal",mt.normalTex);
+    bindTex(2,"mapMR","hasMR",mt.mrTex);
+    bindTex(3,"mapE","hasEmissive",mt.emissiveTex);
+    if(mt.doubleSided||modeNum===2) gl.disable(gl.CULL_FACE);
+    else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
+    if(mt.alphaMode==="BLEND"&&modeNum===0){ gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+    else { gl.disable(gl.BLEND); gl.depthMask(true); }
+    let idx=mesh.idx;
+    if(!idx){ idx=new Uint32Array(nVerts); for(let i=0;i<nVerts;i++) idx[i]=i; }
+    if(modeNum===2){ const lines=new Uint32Array(idx.length*2); let li=0;
+      for(let i=0;i+2<idx.length;i+=3){ lines[li++]=idx[i]; lines[li++]=idx[i+1];
+        lines[li++]=idx[i+1]; lines[li++]=idx[i+2]; lines[li++]=idx[i+2]; lines[li++]=idx[i]; }
+      const b=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,lines,gl.STATIC_DRAW);
+      gl.drawElements(gl.LINES,lines.length,gl.UNSIGNED_INT,0);
+    } else {
+      const b=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+      gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_INT,0);
+    }
   });
+  gl.depthMask(true); gl.disable(gl.BLEND);
 }
+if(typeof globalThis!=="undefined") globalThis.__sculptTest={parseGLB, getDiag:()=>sculptDiag, getMeshes:()=>sculptMeshes};
+
 
 // ---- Reference-set queue (v0.20.5) ----
 let refsetPoll = null, refsetProgressState = null, refsetProgressDismissed = null;
@@ -1297,7 +1682,8 @@ function renderRefSetProgress(st){
         : `<div class="refShotBlank"><div style="font-size:28px">${icon}</div><div class="refShotStatus">${esc(status)}</div>${(status==="generating" || status==="queued") ? refShotProgressHtml(sh) : ""}<div>${esc(sh.label)}</div></div>`}
       <div class="charName" style="margin-top:8px">${esc(sh.label)}</div>
       <div class="mut refShotStatus">${esc(status)}${status==="generating" ? ` — ~${Math.round(sh.percent||0)}%` : status==="done" ? " — 100%" : ""}${st.redo && st.redo_shot_id===sh.id && (status==="failed" || status==="cancelled") ? " — old image kept" : ""}</div>
-      ${busy && st.redo ? `<button class="secondary" onclick="cancelRefSet()">Cancel redo</button>` : ""}
+      ${busy && st.redo ? `<button class="secondary" onclick="cancelRefSet()">■ Cancel redo</button>` : ""}
+      ${busy && !st.redo ? `<button class="secondary" onclick="cancelRefSet('${esc(sh.id)}')">■ Cancel shot</button>` : ""}
       ${canRedo ? `<button class="secondary" title="Regenerate just this shot with a new seed" onclick="redoRefShot('${esc(st.character_id)}','${esc(st.set_id)}','${esc(sh.id)}')">Redo</button>` : ""}
     </div>`;}).join("");
 }
@@ -1323,6 +1709,7 @@ function renderRefSetState(st){
 async function pollRefSet(){
   try{
     const r=await fetch("/api/progress"); const d=await r.json();
+    checkStall(d);
     const wasRunning=!!refsetPoll;
     renderRefSetState(d.reference_set);
     if(wasRunning && d.reference_set && !d.reference_set.running){
@@ -1358,24 +1745,111 @@ async function startRefSet(){
     renderRefSetState(d);
   }catch(e){ $("refsetStatus").textContent="Reference set: "+e.message; }
 }
-async function cancelRefSet(){
+async function cancelRefSet(shotId){
   try{
     const r=await fetch("/api/sculpt/reference-set/cancel",{method:"POST",
-      headers:{"Content-Type":"application/json"},body:"{}"});
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(shotId?{shot_id:shotId}:{})});
     const d=await r.json(); $("refsetStatus").textContent=d.message||"Cancelling…";
+    renderRefSetState(d);
   }catch(e){ $("refsetStatus").textContent="Cancel: "+e.message; }
+}
+
+
+// ---- Assemble best-of reference set (v0.20.10) ----
+let assembleData=null, assemblePicks={}, assembleSlot=null, assembleGalleryMode=false;
+async function loadAssemble(){
+  const id=$("sculptCharacter").value;
+  if(!id){ $("assembleStatus").textContent="Save/select a character first."; return; }
+  $("assembleStatus").textContent="Loading candidates from all her sets…";
+  try{
+    const r=await fetch(`/api/sculpt/reference-set/assemble?character_id=${encodeURIComponent(id)}`);
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||r.status);
+    assembleData=d; assemblePicks={}; assembleSlot=null;
+    $("assembleStatus").textContent=`${d.sets} set(s) found. Click a shot slot, then click the best candidate for it.`;
+    renderAssembleSlots(); $("assemblePicker").innerHTML="";
+  }catch(e){ $("assembleStatus").textContent="Assemble: "+e.message; }
+}
+function renderAssembleSlots(){
+  const box=$("assembleSlots"); if(!box||!assembleData) return;
+  box.innerHTML=`<div class="refShotGrid">`+assembleData.slots.map(sl=>{
+    const pick=assemblePicks[sl.id];
+    const n=(assembleData.candidates[sl.id]||[]).length;
+    return `<div class="refShotCard ${pick?"done":""}">
+      ${pick?`<img src="${esc(pick.image_url)}" alt="${esc(sl.label)}">`:`<div class="refShotBlank"><div>${esc(sl.label)}</div><div class="mut">${n} candidate(s) across her sets</div></div>`}
+      <div class="charName" style="margin-top:8px">${esc(sl.label)}</div>
+      <div class="mut">${pick?esc(pick.caption||"chosen"):"not chosen yet"}</div>
+      <button class="secondary" onclick="openAssemblePicker('${esc(sl.id)}')">${pick?"Change":"Choose"} ${esc(sl.label)}</button>
+      ${pick?`<button class="secondary" onclick="clearAssemblePick('${esc(sl.id)}')">Clear</button>`:""}
+    </div>`;}).join("")+`</div>`;
+  const n=Object.keys(assemblePicks).length;
+  $("assembleSaveBtn").disabled = n===0;
+  if(n) $("assembleStatus").textContent=`${n} of ${assembleData.slots.length} slots chosen. Save when the set looks right — partial sets are allowed.`;
+}
+function clearAssemblePick(slot){ delete assemblePicks[slot]; renderAssembleSlots(); }
+function openAssemblePicker(slot){
+  assembleSlot=slot; assembleGalleryMode=false; renderAssemblePicker();
+  $("assemblePicker").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function renderAssemblePicker(){
+  const box=$("assemblePicker"); if(!box||!assembleData||!assembleSlot) return;
+  const sl=assembleData.slots.find(x=>x.id===assembleSlot);
+  const chosen=assemblePicks[assembleSlot];
+  const items = assembleGalleryMode ? assembleData.gallery : (assembleData.candidates[assembleSlot]||[]);
+  box.innerHTML=`<h4 style="margin:14px 0 6px">Choose: ${esc(sl?sl.label:assembleSlot)}</h4>
+    <div class="row"><button class="secondary" onclick="assembleGalleryMode=false;renderAssemblePicker()">From her reference sets</button>
+    <button class="secondary" onclick="assembleGalleryMode=true;renderAssemblePicker()">Any SFW gallery image</button></div>`+
+    (items.length?`<div class="refShotGrid" style="margin-top:10px">`+items.map((c,i)=>{
+      const when=c.created_at?new Date(c.created_at*1000).toLocaleString():"";
+      const score=(c.compliance_score!==null&&c.compliance_score!==undefined)?` · compliance ${c.compliance_score}`:"";
+      const cap=c.source_type==="gallery"?(c.label||"gallery image"):`set ${c.source_set_name||c.source_set_id||""}`;
+      const isChosen=chosen&&chosen.image_url===c.image_url;
+      return `<div class="refShotCard assemblePick ${isChosen?"chosen":""}" onclick="chooseAssemble(${i})" title="Use this image for ${esc(sl?sl.label:assembleSlot)}">
+        <img src="${esc(c.image_url)}" alt="">
+        <div class="mut" style="margin-top:6px">${esc(cap)}<br>${esc(when)}${esc(score)}</div></div>`;}).join("")+`</div>`
+    :`<p class="mut">No candidates here yet${assembleGalleryMode?"":" — try the gallery images, or generate another set first"}.</p>`);
+}
+function chooseAssemble(i){
+  const items = assembleGalleryMode ? assembleData.gallery : (assembleData.candidates[assembleSlot]||[]);
+  const c=items[i]; if(!c) return;
+  const sl=assembleData.slots.find(x=>x.id===assembleSlot);
+  assemblePicks[assembleSlot]={slot_id:assembleSlot,label:sl?sl.label:assembleSlot,
+    format:sl?sl.format:"portrait",source_type:c.source_type,
+    source_set_id:c.source_set_id,source_shot_id:c.source_shot_id,
+    gallery_id:c.gallery_id,image_url:c.image_url,
+    caption:c.source_type==="gallery"?"from gallery":`from set ${c.source_set_name||c.source_set_id||""}`};
+  renderAssembleSlots(); renderAssemblePicker();
+}
+async function saveAssemble(){
+  const id=$("sculptCharacter").value;
+  const picks=Object.values(assemblePicks);
+  if(!id||!picks.length) return;
+  $("assembleSaveBtn").disabled=true;
+  $("assembleStatus").textContent="Saving assembled set…";
+  try{
+    const r=await fetch("/api/sculpt/reference-set/assemble",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({character_id:id,name:$("assembleName").value,picks})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||r.status);
+    $("assembleStatus").textContent=d.message||"Assembled set saved.";
+    await loadRefSet();
+    const idx=sculptAllSets.findIndex(x=>x.set_id===d.set.set_id&&x.character_id===d.set.character_id);
+    if(idx>=0) openSculptSet(idx);
+  }catch(e){ $("assembleStatus").textContent="Assemble: "+e.message; renderAssembleSlots(); }
 }
 
 function initSculpt(){
   const btn=$("sculptImportBtn"), file=$("sculptImportFile"); if(!btn||!file) return;
   btn.onclick=()=>file.click();
-  $("sculptCharacter").onchange=()=>{ renderSculptRight(); loadSculptModels(); loadRefSet(); };
+  $("sculptCharacter").onchange=()=>{ assembleData=null; assemblePicks={}; const ab=$("assembleSlots"); if(ab)ab.innerHTML=""; const ap=$("assemblePicker"); if(ap)ap.innerHTML=""; renderSculptRight(); loadSculptModels(); loadRefSet(); };
   const ex=$("sculptSetExitBtn"); if(ex) ex.onclick=exitSculptSet;
   const sd=$("sculptSetDeleteBtn"); if(sd) sd.onclick=()=>askDeleteSculptSet(null);
   const dc=$("refSetDeleteCancelBtn"); if(dc) dc.onclick=closeDeleteSculptSet;
   const dcf=$("refSetDeleteConfirmBtn"); if(dcf) dcf.onclick=confirmDeleteSculptSet;
   const dm=$("refSetDeleteModal"); if(dm) dm.onclick=e=>{ if(e.target===dm) closeDeleteSculptSet(); };
   const rs=$("refsetStartBtn"); if(rs) rs.onclick=startRefSet;
+  const al=$("assembleLoadBtn"); if(al) al.onclick=loadAssemble;
+  const as=$("assembleSaveBtn"); if(as) as.onclick=saveAssemble;
   const rc=$("refsetCancelBtn"); if(rc) rc.onclick=cancelRefSet;
   const rh=$("sculptRefSetProgressHide"); if(rh) rh.onclick=()=>{ if(refsetProgressState) refsetProgressDismissed=refsetProgressState.set_id; renderRefSetProgress(); };
   file.onchange=async()=>{
@@ -2450,6 +2924,8 @@ function updateModeUI(){
   document.title = mode==="sfw" ? "Persona" : "Omnius Persona";
   $("title").textContent = mode==="sfw" ? "Persona" : "Omnius Persona";
   $("subtitle").textContent = mode==="sfw" ? "SFW mode · Alt+S or ` to return" : "Local photoreal prototype · Alt+S or ` switches SFW";
+  const fb=$("footerBrand"); if(fb) fb.textContent = mode==="sfw" ? "© 2026 CereTech · Persona" : "© 2026 CereTech · Omnius Persona";
+  const fd=$("footerDiscord"); if(fd) fd.style.display = mode==="sfw" ? "none" : "";
 }
 async function toggleMode(){
   try{
@@ -2997,6 +3473,36 @@ function generatePayload(blendPayload, seedValue, poseIndex=0){
     quality:$("qualityMode").value
   };
 }
+let generateCancelRequested=false, stallDismissedFor=null;
+async function cancelGenerationNow(){
+  generateCancelRequested=true;
+  try{
+    const r=await api("/api/generate/cancel",{method:"POST",body:JSON.stringify({reason:"user"})});
+    $("status").textContent=r.message||"Cancelling…";
+  }catch(e){ $("status").textContent="Cancel failed: "+e.message; }
+}
+async function forceResetGeneration(){
+  if(!confirm("Force-reset generation state? This interrupts ComfyUI and clears stuck progress/Continuous/reference-set state. Gallery and characters are untouched.")) return;
+  generateCancelRequested=true;
+  try{
+    const r=await api("/api/admin/force-reset-generation",{method:"POST",body:"{}"});
+    $("status").textContent=r.message||"Generation state reset.";
+    const fr=$("forceResetStatus"); if(fr) fr.textContent=r.message||"Reset done.";
+    hideStallBanner();
+    if(typeof pollRefSet==="function") pollRefSet();
+  }catch(e){ $("status").textContent="Force-reset failed: "+e.message; }
+}
+function hideStallBanner(){ const b=$("stallBanner"); if(b) b.style.display="none"; }
+function checkStall(pr){
+  const h=pr&&pr.health; const b=$("stallBanner"); if(!b) return;
+  if(h&&h.stalled){
+    const key=(pr.prompt_id||"job")+":"+(pr.started_at||"");
+    if(stallDismissedFor===key){ b.style.display="none"; return; }
+    $("stallText").textContent=h.message||"No progress for 3+ minutes.";
+    b.style.display="";
+  } else hideStallBanner();
+}
+setInterval(async()=>{ try{ checkStall(await api("/api/progress")); }catch(e){} },5000);
 async function stopContinuousGeneration(reason){
   try{
     const r = await api("/api/generate/stop",{method:"POST",body:"{}"});
@@ -3023,7 +3529,7 @@ async function runContinuous(blendPayload=null){
     $("continuousStatus").style.display = "";
     $("continuousStatus").textContent = "Continuous: 0 generated" +
       (Number($("autoRefine").value) ? ` · auto-refine ${$("autoRefine").value} pass(es) per image` : "") +
-      ` · Quality ${$("qualityMode").value}. Press Stop, or change the Candidates dropdown, to end after the current image.` +
+      ` · Quality ${$("qualityMode").value}. Press Stop to interrupt the current image and end, or change the Candidates dropdown.` +
       (seedRaw==="" ? " Fresh random seed each image." : ` Seed counts up from ${seedRaw} each round.`);
     $("status").textContent = r.message || "Continuous generation running…";
   }catch(e){
@@ -3035,7 +3541,7 @@ async function runContinuous(blendPayload=null){
   let lastGenerated = 0;
   const poller = setInterval(async()=>{
     try{
-      const pr = await api("/api/progress");
+      const pr = await api("/api/progress"); checkStall(pr);
       const cont = pr.continuous || {};
       const card = $("ph-cont");
       if(card){
@@ -3061,7 +3567,7 @@ async function runContinuous(blendPayload=null){
         (cont.wardrobe && cont.wardrobe!=="none" ? ` · wardrobe: ${cont.wardrobe}` : "") +
         (cont.auto_refine_passes ? ` · auto-refine ${cont.auto_refine_passes} pass(es) each` : "") +
         (cont.quality ? ` · Quality ${cont.quality}` : "") +
-        `${cont.stop_requested?" — stopping after the current image…":""}. Press Stop, or change the Candidates dropdown, to end after the current image.`;
+        `${cont.stop_requested?" — stopping after the current image…":""}. Press Stop to interrupt the current image and end, or change the Candidates dropdown.`;
       if((cont.generated||0) !== lastGenerated){
         lastGenerated = cont.generated||0;
         currentTab = "gallery"; currentPage = 1;
@@ -3087,6 +3593,7 @@ async function runContinuous(blendPayload=null){
 async function runGenerate(blendPayload=null){
   if($("count").value === "continuous"){ return runContinuous(blendPayload); }
   const btn=$("generate"); btn.disabled=true; $("generateBlend").disabled=true; $("generateBlendU").disabled=true;
+  generateCancelRequested=false; $("cancelGenerate").style.display="";
   const count=parseInt($("count").value,10);
   const started=Date.now();
   // Temporary filler cards, one per candidate, shown immediately.
@@ -3098,6 +3605,7 @@ async function runGenerate(blendPayload=null){
       <div class="big ph-pct">${i===0?"0%":"—"}</div>
       <div class="barWrap"><div class="bar ph-bar"></div></div>
       <div class="mut ph-time">0s elapsed</div>
+      <button class="secondary" onclick="cancelGenerationNow()">■ Cancel</button>
     </div>`).join("");
   const timer=setInterval(()=>{
     const secs=Math.round((Date.now()-started)/1000);
@@ -3107,7 +3615,7 @@ async function runGenerate(blendPayload=null){
   let current=1;
   const poller=setInterval(async()=>{
     try{
-      const pr=await api("/api/progress");
+      const pr=await api("/api/progress"); checkStall(pr);
       const card=$("ph-"+current); if(!card) return;
       const max=pr.max||0, val=pr.value||0;
       const pct=max?Math.min(100,Math.round(val/max*100)):0;
@@ -3122,6 +3630,7 @@ async function runGenerate(blendPayload=null){
   },600);
   try{
     for(let n=1;n<=count;n++){
+      if(generateCancelRequested) throw new Error("Generation cancelled. Finished candidates are in the Gallery tab.");
       current=n;
       const card=$("ph-"+n);
       if(card){ card.querySelector(".ph-phase").textContent="Starting…";
@@ -3152,6 +3661,7 @@ async function runGenerate(blendPayload=null){
     $("status").textContent = e.message;
   }
   clearInterval(timer); clearInterval(poller);
+  $("cancelGenerate").style.display="none"; hideStallBanner();
   btn.disabled=false; $("generateBlend").disabled=false; $("generateBlendU").disabled=false;
 }
 
@@ -3184,6 +3694,11 @@ $("loraUploadFile").addEventListener("change",async()=>{
 });
 $("generate").onclick = () => runGenerate(null);
 $("stopContinuous").onclick = () => stopContinuousGeneration();
+$("cancelGenerate").onclick = () => cancelGenerationNow();
+{ const sc=$("stallCancelBtn"); if(sc) sc.onclick=cancelGenerationNow;
+  const sf=$("stallForceBtn"); if(sf) sf.onclick=forceResetGeneration;
+  const sd=$("stallDismissBtn"); if(sd) sd.onclick=async()=>{ try{const pr=await api("/api/progress"); stallDismissedFor=(pr.prompt_id||"job")+":"+(pr.started_at||"");}catch(e){} hideStallBanner(); };
+  const fr=$("forceResetGen"); if(fr) fr.onclick=forceResetGeneration; }
 $("count").onchange = () => {
   if(continuousRunning && $("count").value !== "continuous")
     stopContinuousGeneration("Candidates changed away from Continuous.");

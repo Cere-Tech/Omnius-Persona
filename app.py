@@ -42,7 +42,7 @@ KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.9"
+VERSION = "0.20.10"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -227,7 +227,87 @@ def sanitize_sfw_prompt(text, drop_scene=False):
 
 state = {"mode": "adult"}  # adult-focused prototype; hotkey switches to SFW
 progress_state = {"active": False, "prompt_id": None, "value": 0, "max": 0,
-                  "node": None, "phase": "idle", "started_at": None}
+                  "node": None, "phase": "idle", "started_at": None,
+                  "last_progress_at": None, "cancel_requested": False,
+                  "job_label": None, "epoch": 0}
+# --- Robust generation cancel / stuck-job recovery (v0.20.10) ---
+# Old cancel only set a flag checked BETWEEN shots/images, so a
+# render frozen at 99% never reached the check and the only cure
+# was restarting everything (Chris, 2026-12-21). Now cancel also
+# interrupts ComfyUI itself (POST /interrupt + queue delete), and
+# every polling loop checks the flag each pass and raises
+# GenerationCancelled. A stall watchdog reports progress frozen
+# >3 minutes so the UI can prompt Cancel / Force-reset, and Admin
+# force-reset clears all generation state without a restart.
+STALL_SECONDS = 180
+class GenerationCancelled(Exception):
+    """User cancelled; not an error, never shown as a failure."""
+gen_cancel_state = {"requested": False, "reason": None, "at": None}
+gen_cancel_lock = threading.Lock()
+
+def clear_generation_cancel():
+    with gen_cancel_lock:
+        gen_cancel_state.update({"requested": False, "reason": None, "at": None})
+    progress_state["cancel_requested"] = False
+
+def generation_cancel_requested():
+    with gen_cancel_lock:
+        return bool(gen_cancel_state["requested"])
+
+def check_generation_cancelled():
+    if generation_cancel_requested():
+        raise GenerationCancelled(
+            "Generation cancelled. Nothing was saved for the "
+            "interrupted image; finished images stay in the gallery.")
+
+def comfy_interrupt():
+    """Best-effort ComfyUI interrupt + remove queued prompt."""
+    results = {}
+    prompt_id = progress_state.get("prompt_id")
+    try:
+        comfy_request("/interrupt", {}, timeout=5)
+        results["interrupt"] = True
+    except Exception as e:
+        results["interrupt"] = False
+        results["interrupt_error"] = str(e)
+    if prompt_id:
+        try:
+            comfy_request("/queue", {"delete": [prompt_id]}, timeout=5)
+            results["queue_delete"] = True
+        except Exception:
+            results["queue_delete"] = False
+    return results
+
+def request_generation_cancel(reason="user"):
+    with gen_cancel_lock:
+        gen_cancel_state.update({"requested": True, "reason": reason,
+                                 "at": int(time.time())})
+    progress_state["cancel_requested"] = True
+    progress_state["phase"] = "cancelling"
+    return comfy_interrupt()
+
+def generation_health(now=None):
+    """Stall detection: active job, no progress movement >3 min."""
+    now = time.time() if now is None else now
+    active = bool(progress_state.get("active"))
+    last = progress_state.get("last_progress_at") or progress_state.get("started_at")
+    value, maximum = progress_state.get("value") or 0, progress_state.get("max") or 0
+    percent = int(round(100 * value / maximum)) if maximum else 0
+    stalled_for = int(now - last) if (active and last) else 0
+    stalled = bool(active and last and stalled_for >= STALL_SECONDS
+                   and not generation_cancel_requested())
+    return {"active": active, "percent": min(100, percent),
+            "phase": progress_state.get("phase"),
+            "job_label": progress_state.get("job_label"),
+            "stalled": stalled, "stalled_seconds": stalled_for if stalled else 0,
+            "stalled_at_99": bool(stalled and percent >= 99),
+            "cancel_requested": generation_cancel_requested(),
+            "message": (f"No progress for {stalled_for // 60} min "
+                        f"{stalled_for % 60}s at ~{min(100, percent)}% — "
+                        "this job looks stuck. Cancel it, or force-reset "
+                        "generation state in Admin. No restart needed."
+                        if stalled else None)}
+
 # Continuous generation job (server-side loop, v0.18.4): runs in a thread so
 # closing the browser tab does not orphan it; stop via /api/generate/stop.
 continuous_state = {"running": False, "generated": 0, "stop_requested": False,
@@ -316,10 +396,12 @@ def _progress_ws_thread(client_id):
             if msg.get("type") == "progress":
                 progress_state.update({
                     "value": data.get("value", 0), "max": data.get("max", 0),
-                    "node": data.get("node"), "phase": "sampling"})
+                    "node": data.get("node"), "phase": "sampling",
+                    "last_progress_at": time.time()})
             elif msg.get("type") == "executing":
                 progress_state.update({"node": data.get("node"),
-                                       "phase": "working"})
+                                       "phase": "working",
+                                       "last_progress_at": time.time()})
             elif msg.get("type") in ("execution_success", "execution_error"):
                 progress_state["phase"] = msg["type"].replace("execution_", "")
         sock.close()
@@ -3588,7 +3670,9 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     client_id = str(uuid.uuid4())
     progress_state.update({"active": True, "prompt_id": None, "value": 0,
                            "max": quality_cfg["steps"], "node": None,
-                           "phase": "queued", "started_at": int(time.time())})
+                           "phase": "queued", "started_at": int(time.time()),
+                           "last_progress_at": time.time(),
+                           "job_label": "reference shot" if force_sfw else "generation"})
     threading.Thread(target=_progress_ws_thread, args=(client_id,),
                      daemon=True).start()
     time.sleep(0.3)  # let the websocket connect before queueing
@@ -3622,7 +3706,10 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     # Poll history. Low-VRAM SDXL can take minutes; allow up to 15 min.
     deadline = time.time() + 900
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request(
                 "/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
@@ -3732,6 +3819,7 @@ def upscale_model_status():
 
 @usage_job_decorator("image")
 def upscale_image(item, factor):
+    if True: clear_generation_cancel()
     if factor not in (2, 4):
         raise ValueError("Upscale factor must be 2 or 4.")
     if state["mode"] == "sfw" and item.get("rating") != "sfw":
@@ -3779,7 +3867,10 @@ def upscale_image(item, factor):
     prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
     deadline = time.time() + 900
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
         except Exception:
@@ -3861,6 +3952,7 @@ def restart_dashboard():
 
 @usage_job_decorator("image")
 def refine_image(item, denoise=0.35, auto=False, quality=None):
+    if not auto: clear_generation_cancel()
     """Second-pass img2img polish: re-render the image at low denoise with
     its original prompt so the model can repair artifacts, hands, skin and
     texture while keeping composition and identity. No new models needed."""
@@ -3923,7 +4015,10 @@ def refine_image(item, denoise=0.35, auto=False, quality=None):
     progress_state["prompt_id"] = prompt_id
     deadline = time.time() + 900
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
         except Exception:
@@ -3984,6 +4079,7 @@ def _detailer_node(image_ref, detector_ref, pos_ref, neg_ref, seed, denoise, wil
 
 @usage_job_decorator("image")
 def detail_image(item, auto=False):
+    if not auto: clear_generation_cancel()
     """Targeted face (eyes/teeth) + hand repair via Impact Pack
     FaceDetailer chained twice: face detector, then hand detector."""
     if state["mode"] == "sfw" and item.get("rating") != "sfw":
@@ -4045,7 +4141,10 @@ def detail_image(item, auto=False):
     progress_state["prompt_id"] = prompt_id
     deadline = time.time() + 900
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
         except Exception:
@@ -4152,6 +4251,7 @@ def decode_mask_png(mask_base64, item):
 
 @usage_job_decorator("image")
 def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
+    if True: clear_generation_cancel()
     """Direct region edit: repaint only the masked area from a text prompt,
     e.g. paint over the head + a hand, prompt "red baseball cap, holding a
     baseball". Original untouched; result is a new gallery item."""
@@ -4187,7 +4287,7 @@ def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
     client_id = str(uuid.uuid4())
     progress_state.update({"active": True, "prompt_id": None, "value": 0,
                            "max": CONFIG.get("steps", 28), "node": None,
-                           "phase": "queued", "started_at": int(time.time())})
+                           "phase": "queued", "started_at": int(time.time()), "last_progress_at": time.time()})
     threading.Thread(target=_progress_ws_thread, args=(client_id,), daemon=True).start()
     time.sleep(0.3)
     try:
@@ -4207,7 +4307,10 @@ def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
     progress_state["prompt_id"] = prompt_id
     deadline = time.time() + 900
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
         except Exception:
@@ -4428,7 +4531,10 @@ def extract_pose_skeleton(item):
     prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
     deadline = time.time() + 300
     while time.time() < deadline:
-        time.sleep(2)
+        check_generation_cancelled()
+        time.sleep(1)
+        check_generation_cancelled()
+        time.sleep(1)
         try:
             hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
         except Exception:
@@ -4462,6 +4568,7 @@ def extract_pose_skeleton(item):
 def generate_one(body, progress_callback=None):
     """Validate + run a single generation incl. auto-refine. Returns
     (item, warning). Raises ValueError/ConnectionError with plain messages."""
+    clear_generation_cancel()
     prompt = str(body.get("prompt", "")).strip()
     if not prompt:
         raise ValueError("prompt is required")
@@ -4593,6 +4700,7 @@ def generate_one(body, progress_callback=None):
     passes = max(0, min(2, passes))
     warning = " ".join(x for x in (item.get("pose_lock_warning"),item.get("wardrobe_warning"),item.get("asset_warning")) if x) or None
     for pass_no in range(passes):
+        check_generation_cancelled()
         try:
             if progress_callback:
                 progress_callback(f"auto-refining (pass {pass_no + 1} of {passes})")
@@ -4603,6 +4711,8 @@ def generate_one(body, progress_callback=None):
                 if it.get("id") == previous.get("id"):
                     it["collection"] = "original"
             save_gallery(items)
+        except GenerationCancelled:
+            raise
         except Exception as e:
             warning = ("Image generated, but an auto-refine pass failed: " + str(e))
             break
@@ -4618,6 +4728,8 @@ def generate_one(body, progress_callback=None):
                     if it.get("id") == previous.get("id"):
                         it["collection"] = "original"
                 save_gallery(items)
+            except GenerationCancelled:
+                raise
             except Exception as e:
                 warning = ((warning + " ") if warning else "") + \
                     "Max quality detail pass failed: " + str(e)
@@ -4657,6 +4769,8 @@ def _continuous_loop(body):
             with continuous_lock:
                 continuous_state["generated"] = rounds
                 continuous_state["last_item_id"] = item.get("id")
+    except GenerationCancelled:
+        pass  # user pressed Stop/Cancel: clean stop, not an error
     except Exception as e:
         with continuous_lock:
             continuous_state["error"] = str(e)
@@ -4701,9 +4815,63 @@ def start_continuous(body):
 
 def stop_continuous():
     with continuous_lock:
+        running = continuous_state["running"]
+        if running:
+            continuous_state["stop_requested"] = True
+    if running:
+        # Interrupt the image rendering right now, not just the loop.
+        request_generation_cancel("continuous-stop")
+    with continuous_lock:
+        return dict(continuous_state)
+
+def cancel_generation(reason="user"):
+    """Cancel whatever is rendering (candidates/continuous/refset)."""
+    interrupt = request_generation_cancel(reason)
+    with continuous_lock:
         if continuous_state["running"]:
             continuous_state["stop_requested"] = True
-        return dict(continuous_state)
+    return {"cancel_requested": True, "interrupt": interrupt,
+            "health": generation_health(),
+            "message": "Cancelling now — ComfyUI interrupt requested. "
+                       "Finished images stay in the gallery."}
+
+def force_reset_generation():
+    """Admin escape hatch: clear stuck generation state, no restart.
+
+    Interrupts ComfyUI, flags cancel so any live polling thread
+    exits on its next pass, and immediately clears progress /
+    continuous / reference-set state (generating+queued shots are
+    marked cancelled). Gallery, characters and settings untouched.
+    A thread that was truly wedged inside a network call may still
+    finish later; its result is discarded by the cancel flag."""
+    interrupt = request_generation_cancel("force-reset")
+    progress_state.update({"active": False, "prompt_id": None, "value": 0,
+                           "max": 0, "node": None, "phase": "idle",
+                           "started_at": None, "last_progress_at": None,
+                           "job_label": None})
+    progress_state["epoch"] = int(progress_state.get("epoch") or 0) + 1
+    with continuous_lock:
+        was_continuous = continuous_state["running"]
+        continuous_state.update({"running": False, "stop_requested": False,
+                                 "phase": "idle",
+                                 "error": "Force-reset from Admin." if was_continuous else continuous_state.get("error")})
+    with refset_lock:
+        was_refset = refset_state["running"]
+        if was_refset:
+            for sh in refset_state["shots"]:
+                if sh.get("status") in ("queued", "generating"):
+                    sh["status"] = "cancelled"
+                    sh["phase"] = "cancelled (force-reset)"
+            refset_state.update({"running": False, "current": None,
+                                 "cancel_requested": False,
+                                 "cancel_current_shot": False,
+                                 "error": "Force-reset from Admin."})
+    return {"reset": True, "interrupt": interrupt,
+            "was_continuous": was_continuous, "was_reference_set": was_refset,
+            "message": "Generation state force-reset. ComfyUI interrupt "
+                       "requested; you can generate again without restarting. "
+                       "If ComfyUI itself is wedged, Restart engine in "
+                       "Admin is the next step."}
 
 
 
@@ -4955,6 +5123,8 @@ refset_state = {"running": False, "character_id": None,
                 "character_name": None, "set_id": None,
                 "total": 0, "done": 0, "current": None, "shots": [],
                 "error": None, "cancel_requested": False,
+            "cancel_current_shot": False, "cancelled_shots": [],
+                "cancel_current_shot": False, "cancelled_shots": [],
                 "identity_strength": REFSET_IDENTITY_STRENGTH,
                 "quality": REFSET_QUALITY,
                 "redo": False, "redo_shot_id": None,
@@ -5303,7 +5473,9 @@ def _refset_generate_best(char, shot, ref_id, nuclear, retries, shot_id):
     for attempt in range(1, total + 1):
         with refset_lock:
             if refset_state["cancel_requested"]:
-                raise _RefsetCancelled()
+                raise _RefsetCancelled("set")
+            if shot_id in (refset_state.get("cancelled_shots") or []):
+                raise _RefsetCancelled("shot")
             for sh in refset_state["shots"]:
                 if sh["id"] == shot_id:
                     sh["phase"] = (f"nuclear attempt {attempt} of {total}"
@@ -5321,8 +5493,13 @@ def _refset_generate_best(char, shot, ref_id, nuclear, retries, shot_id):
                 "seed": random.randint(0, 2**31 - 1),
                 "_force_sfw": True, "_pose_lock": shot["id"],
                 "_nuclear": bool(nuclear)}
-        item, _w = generate_one(
-            body, progress_callback=_refset_progress_callback(shot_id))
+        try:
+            item, _w = generate_one(
+                body, progress_callback=_refset_progress_callback(shot_id))
+        except GenerationCancelled:
+            with refset_lock:
+                whole = refset_state["cancel_requested"]
+            raise _RefsetCancelled("set" if whole else "shot")
         comp = refset_compliance(item, shot) if nuclear else {"score": None, "reasons": []}
         attempts.append({"gallery_id": item.get("id"),
                          "seed": item.get("seed"),
@@ -5356,12 +5533,25 @@ def _refset_loop(char, shots, strength=None, quality=None, nuclear=True, retries
             with refset_lock:
                 if refset_state["cancel_requested"]:
                     break
+                if shot["id"] in (refset_state.get("cancelled_shots") or []):
+                    refset_state["shots"][i]["status"] = "cancelled"
+                    refset_state["shots"][i]["phase"] = "cancelled"
+                    continue
                 refset_state["current"] = shot["label"]
                 refset_state["shots"][i]["status"] = "generating"
                 refset_state["shots"][i]["percent"] = 0
                 refset_state["shots"][i]["phase"] = "starting"
-            item, comp, attempts = _refset_generate_best(
-                char, shot, ref_id, nuclear, retries, shot["id"])
+            try:
+                item, comp, attempts = _refset_generate_best(
+                    char, shot, ref_id, nuclear, retries, shot["id"])
+            except _RefsetCancelled as cx:
+                with refset_lock:
+                    refset_state["shots"][i]["status"] = "cancelled"
+                    refset_state["shots"][i]["phase"] = "cancelled"
+                    refset_state["cancel_current_shot"] = False
+                if str(cx) == "set":
+                    break
+                continue  # only this shot cancelled; set carries on
             # Label in gallery + copy into the set folder.
             items = load_gallery()
             for it in items:
@@ -5415,6 +5605,7 @@ def _refset_loop(char, shots, strength=None, quality=None, nuclear=True, retries
             mark_activity("sculpt")
             refset_state["current"] = None
             refset_state["cancel_requested"] = False
+            refset_state["cancel_current_shot"] = False
 
 def start_reference_set(body):
     char_id = str(body.get("character_id") or "")
@@ -5472,6 +5663,7 @@ def start_reference_set(body):
                        "status": "queued", "percent": 0,
                        "phase": "queued"} for s in shots],
             "error": None, "cancel_requested": False,
+            "cancel_current_shot": False, "cancelled_shots": [],
             "identity_strength": strength, "quality": quality,
             "redo": False, "redo_shot_id": None,
             "nuclear": nuclear, "nuclear_retries": retries,
@@ -5511,7 +5703,7 @@ def _refset_redo_loop(char, set_id, entry, nuclear=True, retries=REFSET_NUCLEAR_
     try:
         with refset_lock:
             if refset_state["cancel_requested"]:
-                raise _RefsetCancelled()
+                raise _RefsetCancelled("set")
             refset_state["current"] = shot["label"]
             for sh in refset_state["shots"]:
                 if sh["id"] == shot["id"]:
@@ -5524,7 +5716,7 @@ def _refset_redo_loop(char, set_id, entry, nuclear=True, retries=REFSET_NUCLEAR_
         with refset_lock:
             cancelled = refset_state["cancel_requested"]
         if cancelled:
-            raise _RefsetCancelled()
+            raise _RefsetCancelled("set")
         # Move the reference label to the new gallery item.
         items = load_gallery()
         for it in items:
@@ -5644,7 +5836,8 @@ def start_reference_redo(body):
             "total": len(shots_state),
             "done": len(shots_state) - 1, "current": None,
             "shots": shots_state, "error": None,
-            "cancel_requested": False,
+            "cancel_requested": False, "cancel_current_shot": False,
+            "cancelled_shots": [],
             "identity_strength": REFSET_IDENTITY_STRENGTH,
             "quality": REFSET_QUALITY,
             "redo": True, "redo_shot_id": shot_id,
@@ -5655,11 +5848,39 @@ def start_reference_redo(body):
                      daemon=True).start()
     return refset_state_payload()
 
-def cancel_reference_set():
+def cancel_reference_set(shot_id=None):
+    """Cancel the whole set, or one shot.
+
+    Whole set: flag + ComfyUI interrupt, current shot dies now,
+    queued shots marked cancelled. One shot: queued shot is
+    skipped; the generating shot is interrupted and the set moves
+    on to the next shot. Redo: cancelling its shot = cancelling
+    the redo (old image kept)."""
+    interrupt = None
     with refset_lock:
-        if refset_state["running"]:
+        running = refset_state["running"]
+        if running and shot_id and not refset_state.get("redo"):
+            shots = refset_state["shots"]
+            target = next((sh for sh in shots if sh["id"] == shot_id), None)
+            if target and target.get("status") == "queued":
+                target["status"] = "cancelled"
+                target["phase"] = "cancelled"
+                if shot_id not in refset_state["cancelled_shots"]:
+                    refset_state["cancelled_shots"].append(shot_id)
+            elif target and target.get("status") == "generating":
+                refset_state["cancel_current_shot"] = True
+                if shot_id not in refset_state["cancelled_shots"]:
+                    refset_state["cancelled_shots"].append(shot_id)
+                interrupt = "current"
+        elif running:
             refset_state["cancel_requested"] = True
-    return refset_state_payload()
+            interrupt = "set"
+    if interrupt:
+        request_generation_cancel("reference-set-" + interrupt)
+    payload = refset_state_payload()
+    payload["cancel_scope"] = ("shot" if shot_id and not payload.get("redo")
+                               else "set")
+    return payload
 
 def reference_set_zip(char_id, set_id):
     if not _ID_RE.match(char_id) or not re.match(
@@ -5708,8 +5929,11 @@ def delete_reference_set(char_id, set_id, delete_gallery_images=False):
     if not d.is_dir():
         raise LookupError("reference set not found")
     manifest = _refset_manifest(d) or {}
-    gallery_ids = {str(s["gallery_id"]) for s in manifest.get("shots") or []
-                   if isinstance(s, dict) and s.get("gallery_id")}
+    # Assembled sets hold copies of shared shots: their gallery
+    # originals belong to the source sets/gallery, never delete them.
+    gallery_ids = set() if manifest.get("assembled") else {
+        str(s["gallery_id"]) for s in manifest.get("shots") or []
+        if isinstance(s, dict) and s.get("gallery_id")}
     items = load_gallery()
     # Labels are the other source of truth if a manifest entry is missing.
     for it in items:
@@ -5761,6 +5985,150 @@ def delete_reference_set(char_id, set_id, delete_gallery_images=False):
             "gallery_deleted": len(deleted_gallery),
             "gallery_skipped": skipped_gallery,
             "labels_removed": unlabeled}
+
+
+# --- Assemble best-of reference set (v0.20.10) ---
+# Chris ran six reference sets fighting a rebellious checkpoint; the
+# best front may be in set 3 and the best side in set 5. Assemble
+# picks one winner per shot slot across every set for the character
+# (or any SFW gallery image) into a new named set: files copied,
+# provenance recorded per shot, downloadable zip for Humanoit,
+# deletable like a normal set -- except gallery originals are never
+# deleted with an assembled set, because its shots are shared copies.
+def assemble_candidates(char_id):
+    """Slots + candidate images per slot for the assemble picker."""
+    if not _ID_RE.match(char_id or ""):
+        raise ValueError("Invalid character.")
+    sets = list_reference_sets(char_id)
+    slots, seen = [], set()
+    for d in DEFAULT_REFERENCE_SHOTS:
+        slots.append({"id": d["id"], "label": d["label"],
+                      "format": d["format"]}); seen.add(d["id"])
+    for st in sets:
+        for sh in st.get("shots") or []:
+            if sh.get("id") and sh["id"] not in seen:
+                seen.add(sh["id"])
+                slots.append({"id": sh["id"],
+                              "label": sh.get("label") or sh["id"],
+                              "format": sh.get("format") or "portrait"})
+    candidates = {sl["id"]: [] for sl in slots}
+    for st in sets:
+        for sh in st.get("shots") or []:
+            if sh.get("id") in candidates:
+                comp = sh.get("compliance") or {}
+                candidates[sh["id"]].append({
+                    "source_type": "set", "source_set_id": st.get("set_id"),
+                    "source_set_name": st.get("name"),
+                    "source_shot_id": sh["id"], "file": sh.get("file"),
+                    "image_url": sh.get("image_url"),
+                    "created_at": st.get("created_at"),
+                    "compliance_score": comp.get("score"),
+                    "gallery_id": sh.get("gallery_id")})
+    gallery = []
+    for it in load_gallery():
+        if it.get("rating") != "sfw" or it.get("duplicate_of"):
+            continue
+        fname = Path(str(it.get("file") or "")).name
+        if not fname or not (IMAGES / fname).is_file():
+            continue
+        gallery.append({"source_type": "gallery",
+                        "gallery_id": it.get("id"), "file": fname,
+                        "image_url": "/images/" + urllib.parse.quote(fname),
+                        "created_at": it.get("created_at"),
+                        "character_id": it.get("character_id"),
+                        "label": (it.get("reference_shot_label")
+                                  or it.get("prompt") or "")[:80]})
+    gallery.sort(key=lambda x: x.get("created_at") or 0, reverse=True)
+    return {"slots": slots, "candidates": candidates,
+            "gallery": gallery[:300], "sets": len(sets)}
+
+def assemble_reference_set(body):
+    char_id = str(body.get("character_id") or "")
+    char = next((c for c in load_characters()
+                 if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    name = str(body.get("name") or "").strip()[:80] or "Best-of set"
+    picks = body.get("picks") or []
+    if not isinstance(picks, list) or not picks or len(picks) > 12:
+        raise ValueError("Pick at least one shot (up to 12).")
+    gallery_by_id = {str(i.get("id")): i for i in load_gallery()}
+    resolved, used_slots = [], set()
+    for pick in picks:
+        if not isinstance(pick, dict):
+            raise ValueError("Invalid pick.")
+        slot = re.sub(r"[^A-Za-z0-9_-]+", "-",
+                      str(pick.get("slot_id") or "")).strip("-")[:40]
+        if not slot or slot in used_slots:
+            raise ValueError("Each shot slot can be picked once.")
+        used_slots.add(slot)
+        label = str(pick.get("label") or slot)[:80]
+        fmt = pick.get("format") if pick.get("format") in (
+            "portrait", "square", "landscape") else "portrait"
+        if pick.get("source_type") == "gallery":
+            item = gallery_by_id.get(str(pick.get("gallery_id") or ""))
+            if not item:
+                raise LookupError("gallery image not found")
+            if item.get("rating") != "sfw":
+                raise ValueError("Reference sets are always SFW; that "
+                                 "gallery image is adult-flagged.")
+            fname = Path(str(item.get("file") or "")).name
+            src = IMAGES / fname
+            if not fname or not src.is_file():
+                raise LookupError("gallery image file missing")
+            ext = Path(fname).suffix.lower()
+            if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                ext = ".png"
+            resolved.append((slot, label, fmt, src, ext, {
+                "type": "gallery", "gallery_id": item.get("id"),
+                "file": fname, "created_at": item.get("created_at")},
+                item.get("id"), None))
+        else:
+            set_id = str(pick.get("source_set_id") or "")
+            shot_id = str(pick.get("source_shot_id") or slot)
+            if not re.match(r"^[A-Za-z0-9_-]{1,40}$", set_id):
+                raise ValueError("Invalid source set.")
+            manifest = _refset_manifest(REFERENCE_SETS / char_id / set_id)
+            if not manifest:
+                raise LookupError("source reference set not found")
+            entry = next((e for e in manifest.get("shots") or []
+                          if e.get("id") == shot_id), None)
+            if not entry:
+                raise LookupError("source shot not found in that set")
+            fname = Path(str(entry.get("file") or "")).name
+            src = REFERENCE_SETS / char_id / set_id / fname
+            if not fname or not src.is_file():
+                raise LookupError("source shot file missing")
+            resolved.append((slot, label, fmt, src,
+                             Path(fname).suffix.lower() or ".png", {
+                "type": "set", "set_id": set_id,
+                "set_name": manifest.get("name"),
+                "shot_id": shot_id, "file": fname,
+                "created_at": manifest.get("created_at"),
+                "compliance": entry.get("compliance")},
+                entry.get("gallery_id"), entry.get("compliance")))
+    set_id = time.strftime("%Y%m%d-%H%M%S") + "-bestof"
+    out_dir = REFERENCE_SETS / char_id / set_id
+    n = 2
+    while out_dir.exists():
+        set_id = time.strftime("%Y%m%d-%H%M%S") + f"-bestof{n}"; n += 1
+        out_dir = REFERENCE_SETS / char_id / set_id
+    out_dir.mkdir(parents=True)
+    manifest = {"set_id": set_id, "character_id": char_id,
+                "character_name": char.get("name"), "name": name,
+                "assembled": True, "created_at": int(time.time()),
+                "rating": "sfw", "shots": []}
+    for slot, label, fmt, src, ext, prov, gid, comp in resolved:
+        fname = f"{slot}{ext}"
+        (out_dir / fname).write_bytes(src.read_bytes())
+        manifest["shots"].append({
+            "id": slot, "label": label, "file": fname, "format": fmt,
+            "gallery_id": gid, "compliance": comp, "source": prov})
+    (out_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8")
+    mark_activity("sculpt")
+    return _refset_manifest(out_dir)
+
 
 
 # --- Example character seeding (v0.18.8) ---
@@ -6170,6 +6538,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/progress":
             payload = dict(progress_state)
+            payload["health"] = generation_health()
             payload["continuous"] = dict(continuous_state)
             payload["reference_set"] = refset_state_payload()
             self.send_json(payload)
@@ -6181,6 +6550,14 @@ class Handler(BaseHTTPRequestHandler):
                             "sets": list_reference_sets(cid) if _ID_RE.match(cid or "") else [],
                             "all_sets": list_all_reference_sets(),
                             "state": refset_state_payload()}); return
+        if path == "/api/sculpt/reference-set/assemble":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                self.send_json(assemble_candidates(
+                    qs.get("character_id", [""])[0]))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
         if path == "/api/sculpt/reference-set/image":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             try:
@@ -6936,11 +7313,35 @@ class Handler(BaseHTTPRequestHandler):
                                  "image in the set.")
             self.send_json(result); return
         if path == "/api/sculpt/reference-set/cancel":
-            result = cancel_reference_set()
-            result["message"] = ("Cancelling after the current shot finishes."
-                                 if result["running"] else
-                                 "No reference set is generating.")
+            result = cancel_reference_set(body.get("shot_id"))
+            if not result["running"]:
+                result["message"] = "No reference set is generating."
+            elif result.get("cancel_scope") == "shot":
+                result["message"] = ("Shot cancelled — interrupt sent if "
+                                     "it was rendering; the set carries "
+                                     "on with the next shot.")
+            else:
+                result["message"] = ("Cancelling the set now — ComfyUI "
+                                     "interrupt requested, no waiting for the "
+                                     "current shot.")
             self.send_json(result); return
+        if path == "/api/generate/cancel":
+            self.send_json(cancel_generation(body.get("reason") or "user"))
+            return
+        if path == "/api/admin/force-reset-generation":
+            self.send_json(force_reset_generation())
+            return
+        if path == "/api/sculpt/reference-set/assemble":
+            try:
+                result = assemble_reference_set(body)
+            except LookupError as e:
+                self.send_json({"error": str(e)}, code=404); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json({"set": result, "message":
+                f"Assembled set \"{result.get('name')}\" saved with "
+                f"{result.get('count')} shot(s). Download its zip for "
+                "Humanoit References."}); return
         if path == "/api/sculpt/reference-set/delete":
             try:
                 result = delete_reference_set(
@@ -7017,8 +7418,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/generate/stop":
             result = stop_continuous()
-            result["message"] = ("Stopping continuous generation after the "
-                                 "current image finishes." if result["running"]
+            result["message"] = ("Stopping continuous generation now — "
+                                 "current image interrupted." if result["running"]
                                  else "Continuous generation is not running.")
             self.send_json(result)
             return
@@ -7105,6 +7506,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 item, warning = generate_one(body)
+            except GenerationCancelled as e:
+                self.send_json({"error": str(e), "cancelled": True}, code=409)
+                return
             except ValueError as e:
                 self.send_json({"error": str(e)}, code=400)
                 return
