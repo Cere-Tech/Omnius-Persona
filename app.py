@@ -40,8 +40,9 @@ CHARACTERS_FILE = DATA / "characters.json"
 CHATS_FILE = DATA / "chats.json"
 KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
+LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.8"
+VERSION = "0.20.9"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -87,6 +88,15 @@ DEFAULT_CONFIG = {
     "chat_base_url": "",
     "chat_model": "",
     "chat_api_key": "",
+    # JarvisLabs idle auto-pause (v0.20.9). The API key lives only in
+    # config.json: it is never returned to the page or logged.
+    "jarvislabs_api_key": "",
+    "jarvislabs_machine_id": "",
+    "jarvislabs_idle_minutes": 10,
+    "jarvislabs_auto_pause_enabled": False,
+    "jarvislabs_status": "",
+    "jarvislabs_message": "",
+    "jarvislabs_status_at": None,
 }
 
 # Quality presets (v0.18.6): trade render time for sampling quality.
@@ -536,6 +546,7 @@ def usage_job(category="image"):
     Nested image jobs (generate -> auto-refine/detail) count once, as
     one continuous image segment. No-op cost-wise in Local mode."""
     global _usage_job_depth
+    mark_activity(category)
     with _usage_lock:
         outermost = _usage_job_depth == 0
         _usage_job_depth += 1
@@ -547,6 +558,7 @@ def usage_job(category="image"):
     try:
         yield
     finally:
+        mark_activity(category)
         with _usage_lock:
             _usage_job_depth = max(0, _usage_job_depth - 1)
             if _usage_job_depth == 0 and engine_mode() == "remote":
@@ -789,10 +801,15 @@ def engine_mode_payload():
             warning = ("Remote is selected but no Remote ComfyUI URL is saved "
                        "yet. Paste the tunnel address and Save, or switch "
                        "back to Local.")
+    jarvis = jarvislabs_payload()
+    if engine_mode() == "remote" and jarvis["status"] in ("paused", "pausing"):
+        warning = ("Remote GPU is " + jarvis["status"] +
+                   " on JarvisLabs, so generation will not work until "
+                   "you press Resume in Admin (JarvisLabs auto-pause).")
     payload = {"mode": engine_mode(), "url": url,
                "local_url": CONFIG.get("comfy_url"),
                "remote_url": CONFIG.get("remote_comfy_url", ""),
-               "warning": warning}
+               "warning": warning, "jarvislabs": jarvis}
     payload.update(remote_session_info())
     payload.update(remote_balance_info())
     return payload
@@ -828,16 +845,25 @@ def set_engine_mode(body):
     CONFIG["remote_comfy_url"] = remote_url
     CONFIG["remote_hourly_rate"] = rate
     if mode == "remote" and (previous != "remote" or not started):
-        CONFIG["remote_session_started_at"] = time.time()
-        CONFIG["remote_usage_segment_category"] = "other"
-        CONFIG["remote_usage_segment_started_at"] = time.time()
-        CONFIG["remote_session_cost_snapshot"] = remote_usage_cost_total()
+        if jarvislabs_is_paused():
+            # Paused on JarvisLabs: compute billing is stopped, so the
+            # estimate ticker must not accrue GPU cost either. Resume
+            # restarts both.
+            CONFIG["remote_session_started_at"] = None
+            CONFIG["remote_usage_segment_started_at"] = None
+        else:
+            CONFIG["remote_session_started_at"] = time.time()
+            CONFIG["remote_usage_segment_category"] = "other"
+            CONFIG["remote_usage_segment_started_at"] = time.time()
+            CONFIG["remote_session_cost_snapshot"] = remote_usage_cost_total()
     elif mode == "local":
         CONFIG["remote_session_started_at"] = None
         CONFIG["remote_usage_segment_started_at"] = None
     save_config()
+    if mode == "remote":
+        mark_activity("remote")
     payload = engine_mode_payload()
-    if warning:
+    if warning and not jarvislabs_is_paused():
         payload["warning"] = warning
     payload["message"] = ("Remote engine selected. Generation will go to " +
                           (remote_url or "the remote URL once you save one") + "."
@@ -862,6 +888,530 @@ def test_remote_connection(raw_url=None):
             "tunnel is up, then test again. Detail: " + str(e))
     return {"ok": True, "url": url, "warning": warning,
             "message": "Connected: ComfyUI answered at " + url + "."}
+
+# --- JarvisLabs idle auto-pause watchdog (v0.20.9) ---
+# Why: a rented GPU bills every second it runs, and Chris has to leave
+# for work often. Forgetting to pause once can cost more than a whole
+# session. So Persona watches its own activity (generate / chat / edit /
+# sculpt), and when Remote is selected and nothing has happened for the
+# chosen idle minutes (default 10) with no job running, it asks
+# JarvisLabs to pause the instance: compute billing stops, data under
+# /home persists, storage still bills a little. Resume (Admin button or
+# the header indicator) starts it again and polls until Running; the
+# machine ID can change on resume, so Persona saves the returned ID.
+#
+# API shape follows the official JarvisLabs Python SDK (docs at
+# docs.jarvislabs.ai/sdk): Bearer API key, per-region backends
+# (IN2 backendn / IN1 backendc / EU1 backendeu), instance fetch at
+# users/fetch/<id>, status at misc/status, lifecycle pause/resume under
+# templates/<template>/. Implemented with stdlib urllib so Persona
+# stays dependency-free. The API key is stored only in config.json and
+# is never returned to the page or written to any log/message.
+JARVISLABS_REGION_URLS = {
+    "in2": "https://backendn.jarvislabs.net",
+    "india-noida-01": "https://backendn.jarvislabs.net",
+    "in1": "https://backendc.jarvislabs.net",
+    "india-chennai-01": "https://backendc.jarvislabs.net",
+    "eu1": "https://backendeu.jarvislabs.net",
+    "europe-01": "https://backendeu.jarvislabs.net",
+}
+JARVISLABS_DEFAULT_BASE = "https://backendn.jarvislabs.net"
+_activity_lock = threading.Lock()
+_last_activity_at = time.time()
+_last_activity_kind = "startup"
+_chat_inflight = 0
+_jarvis_lock = threading.Lock()
+_jarvis_next_retry_at = 0.0
+_jarvis_action_running = False
+
+
+class JarvisLabsError(RuntimeError):
+    """Plain-English JarvisLabs failure (never contains the API key)."""
+
+
+def mark_activity(kind="activity"):
+    """Record real use so the idle watchdog measures from last use,
+    including job completion (a long render must not be followed by an
+    instant pause)."""
+    global _last_activity_at, _last_activity_kind
+    with _activity_lock:
+        _last_activity_at = time.time()
+        _last_activity_kind = str(kind or "activity")[:40]
+
+
+def persona_busy():
+    """Anything that must never be paused out from under the user."""
+    try:
+        refset_running = bool(refset_state.get("running"))
+    except Exception:
+        refset_running = False
+    with _activity_lock:
+        chat_busy = _chat_inflight > 0
+    return bool(progress_state.get("active")
+                or continuous_state.get("running")
+                or refset_running
+                or _usage_job_depth > 0
+                or chat_busy)
+
+
+def jarvislabs_machine_id():
+    raw = str(CONFIG.get("jarvislabs_machine_id") or "").strip()
+    return raw if raw.isdigit() and int(raw) > 0 else ""
+
+
+def jarvislabs_idle_minutes():
+    try:
+        minutes = float(CONFIG.get("jarvislabs_idle_minutes", 10))
+    except Exception:
+        minutes = 10.0
+    return min(240.0, max(1.0, minutes))
+
+
+def jarvislabs_status_value():
+    return str(CONFIG.get("jarvislabs_status") or "").strip().lower()
+
+
+def jarvislabs_is_paused():
+    return jarvislabs_status_value() in ("paused", "pausing")
+
+
+def _set_jarvislabs_status(status, message):
+    CONFIG["jarvislabs_status"] = str(status or "").lower()
+    CONFIG["jarvislabs_message"] = str(message or "")[:500]
+    CONFIG["jarvislabs_status_at"] = time.time()
+    save_config()
+
+
+def jarvislabs_payload(now=None):
+    now = time.time() if now is None else now
+    with _activity_lock:
+        last = _last_activity_at
+        kind = _last_activity_kind
+    idle_seconds = max(0.0, now - last)
+    idle_limit = jarvislabs_idle_minutes() * 60.0
+    enabled = bool(CONFIG.get("jarvislabs_auto_pause_enabled"))
+    configured = bool(str(CONFIG.get("jarvislabs_api_key") or "").strip()
+                      and jarvislabs_machine_id())
+    status = jarvislabs_status_value() or ("ready" if configured else "not_configured")
+    return {
+        "enabled": enabled,
+        "configured": configured,
+        "has_api_key": bool(str(CONFIG.get("jarvislabs_api_key") or "").strip()),
+        "machine_id": jarvislabs_machine_id(),
+        "idle_minutes": jarvislabs_idle_minutes(),
+        "status": status,
+        "message": str(CONFIG.get("jarvislabs_message") or ""),
+        "status_at": CONFIG.get("jarvislabs_status_at"),
+        "last_activity_at": last,
+        "last_activity_kind": kind,
+        "idle_seconds": round(idle_seconds, 1),
+        "seconds_until_pause": (round(max(0.0, idle_limit - idle_seconds), 1)
+                                if enabled and configured
+                                and engine_mode() == "remote"
+                                and status not in ("paused", "pausing", "resuming")
+                                else None),
+        "busy": persona_busy(),
+    }
+
+
+def save_jarvislabs_settings(body):
+    machine_id = str(body.get("machine_id") or "").strip()
+    if machine_id and not (machine_id.isdigit() and int(machine_id) > 0):
+        raise ValueError("Machine ID must be the number JarvisLabs shows "
+                         "for your instance, for example 12345. Leave it "
+                         "blank until you have rented one.")
+    try:
+        idle = float(body.get("idle_minutes", 10))
+    except Exception:
+        raise ValueError("Idle minutes must be a number, for example 10.")
+    if idle < 1 or idle > 240:
+        raise ValueError("Idle minutes must be between 1 and 240 "
+                         "(10 is a good default).")
+    if "api_key" in body and str(body.get("api_key") or "").strip():
+        CONFIG["jarvislabs_api_key"] = str(body["api_key"]).strip()
+    if body.get("clear_api_key"):
+        CONFIG["jarvislabs_api_key"] = ""
+    CONFIG["jarvislabs_machine_id"] = machine_id
+    CONFIG["jarvislabs_idle_minutes"] = idle
+    CONFIG["jarvislabs_auto_pause_enabled"] = bool(body.get("enabled"))
+    if CONFIG["jarvislabs_auto_pause_enabled"] and not (
+            str(CONFIG.get("jarvislabs_api_key") or "").strip() and machine_id):
+        CONFIG["jarvislabs_auto_pause_enabled"] = False
+        save_config()
+        raise ValueError("Auto-pause needs both your JarvisLabs API key "
+                         "and the machine ID before it can be turned on. "
+                         "Settings saved with auto-pause still off.")
+    save_config()
+    mark_activity("jarvislabs-settings")
+    payload = jarvislabs_payload()
+    payload["message"] = (
+        "JarvisLabs auto-pause settings saved. Persona will pause the "
+        f"rented GPU after {idle:g} idle minutes in Remote mode."
+        if payload["enabled"] else
+        "JarvisLabs settings saved. Auto-pause is off, so remember to "
+        "pause the rented GPU yourself when you finish.")
+    return payload
+
+
+def _jarvislabs_request(method, base_url, path, params=None, payload=None,
+                       timeout=30):
+    """One JarvisLabs API call. Raises JarvisLabsError with a plain
+    message; the API key only ever travels in the Authorization header
+    to JarvisLabs itself."""
+    key = str(CONFIG.get("jarvislabs_api_key") or "").strip()
+    if not key:
+        raise JarvisLabsError("No JarvisLabs API key saved yet. Add one "
+                              "in Admin under JarvisLabs auto-pause.")
+    url = base_url.rstrip("/") + "/" + path.lstrip("/")
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    data = None
+    headers = {"Authorization": "Bearer " + key,
+               "Accept": "application/json",
+               "User-Agent": f"Omnius-Persona/{VERSION}"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            body = json.loads(e.read().decode("utf-8", "ignore"))
+            detail = str(body.get("message") or body.get("detail")
+                         or body.get("error") or "")[:300]
+        except Exception:
+            detail = ""
+        if e.code in (401, 403):
+            raise JarvisLabsError(
+                "JarvisLabs rejected the API key. Check the key in Admin "
+                "(jarvislabs.ai/settings/api-keys) and save it again.") from None
+        if e.code == 404:
+            raise JarvisLabsError(
+                "JarvisLabs could not find that machine. Check the "
+                "machine ID in Admin against your JarvisLabs dashboard."
+                + (f" Detail: {detail}" if detail else "")) from None
+        raise JarvisLabsError(
+            f"JarvisLabs returned HTTP {e.code}."
+            + (f" Detail: {detail}" if detail else
+               " Check the machine ID and try again.")) from None
+    except Exception as e:
+        raise JarvisLabsError(
+            "Could not reach JarvisLabs. Check your internet connection "
+            f"and try again. ({type(e).__name__})") from None
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        raise JarvisLabsError("JarvisLabs replied in an unexpected "
+                              "format. Try again in a minute.") from None
+    if isinstance(parsed, dict) and parsed.get("success") is False:
+        detail = str(parsed.get("message") or parsed.get("detail")
+                     or parsed.get("error") or "")[:300]
+        raise JarvisLabsError("JarvisLabs refused the request."
+                              + (f" Detail: {detail}" if detail else ""))
+    return parsed
+
+
+def _jarvislabs_instance_from(payload):
+    """Normalize users/fetch shapes (dict, wrapped dict, or list)."""
+    if isinstance(payload, list):
+        for entry in payload:
+            found = _jarvislabs_instance_from(entry)
+            if found:
+                return found
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    if payload.get("machine_id") is not None or payload.get("status"):
+        return payload
+    for key in ("instance", "data", "result", "machine"):
+        found = _jarvislabs_instance_from(payload.get(key))
+        if found:
+            return found
+    return payload
+
+
+def _jarvislabs_base_for(instance):
+    region = str((instance or {}).get("region") or "").strip().lower()
+    return JARVISLABS_REGION_URLS.get(region, JARVISLABS_DEFAULT_BASE)
+
+
+def _jarvislabs_template(instance):
+    template = str((instance or {}).get("template")
+                   or (instance or {}).get("framework") or "pytorch")
+    template = re.sub(r"[^A-Za-z0-9_-]+", "", template) or "pytorch"
+    return template
+
+
+def jarvislabs_fetch_instance(machine_id=None):
+    machine_id = machine_id or jarvislabs_machine_id()
+    if not machine_id:
+        raise JarvisLabsError("No JarvisLabs machine ID saved yet. Add "
+                              "it in Admin under JarvisLabs auto-pause.")
+    payload = _jarvislabs_request(
+        "GET", JARVISLABS_DEFAULT_BASE, f"users/fetch/{machine_id}")
+    instance = _jarvislabs_instance_from(payload)
+    if not instance:
+        raise JarvisLabsError("JarvisLabs did not return that machine. "
+                              "Check the machine ID in Admin.")
+    return instance
+
+
+def _jarvislabs_remote_status(instance, machine_id):
+    base = _jarvislabs_base_for(instance)
+    try:
+        payload = _jarvislabs_request(
+            "GET", base, "misc/status", params={"machine_id": machine_id},
+            timeout=15)
+        status = str(_jarvislabs_instance_from(payload).get("status")
+                     or payload.get("status") or "").strip()
+        if status:
+            return status
+    except JarvisLabsError:
+        pass
+    return str(instance.get("status") or "").strip()
+
+
+def _remote_billing_stop_for_pause():
+    """Bank the live usage segment and stop the estimate ticker: once
+    JarvisLabs accepts a pause, compute billing is stopping."""
+    with _usage_lock:
+        _bank_live_segment()
+    CONFIG["remote_session_started_at"] = None
+    CONFIG["remote_usage_segment_started_at"] = None
+    save_config()
+
+
+def _remote_billing_start_after_resume():
+    if engine_mode() != "remote":
+        return
+    CONFIG["remote_session_started_at"] = time.time()
+    CONFIG["remote_usage_segment_category"] = "other"
+    CONFIG["remote_usage_segment_started_at"] = time.time()
+    CONFIG["remote_session_cost_snapshot"] = remote_usage_cost_total()
+    save_config()
+
+
+def _jarvislabs_poll_until(machine_id, wanted, timeout_seconds,
+                          interval=5):
+    """Poll instance status until it is one of `wanted` (lowercase).
+    Returns (status, instance)."""
+    deadline = time.time() + timeout_seconds
+    last_status = ""
+    instance = {}
+    while True:
+        instance = jarvislabs_fetch_instance(machine_id)
+        new_id = str(instance.get("machine_id") or "").strip()
+        if new_id.isdigit() and new_id != str(machine_id):
+            machine_id = new_id
+            CONFIG["jarvislabs_machine_id"] = new_id
+            save_config()
+        last_status = _jarvislabs_remote_status(instance, machine_id)
+        if last_status.lower() in wanted:
+            return last_status, instance
+        if time.time() >= deadline:
+            return last_status, instance
+        time.sleep(interval)
+
+
+def jarvislabs_pause(reason="manual"):
+    """Pause the rented instance now. Safe to call when already paused."""
+    machine_id = jarvislabs_machine_id()
+    instance = jarvislabs_fetch_instance(machine_id)
+    status = _jarvislabs_remote_status(instance, machine_id)
+    low = status.lower()
+    if low == "paused":
+        _remote_billing_stop_for_pause()
+        _set_jarvislabs_status(
+            "paused", "Remote GPU is paused on JarvisLabs. Compute "
+            "billing is stopped; storage still bills a little. Press "
+            "Resume when you are back.")
+        return jarvislabs_payload()
+    if low == "pausing":
+        _set_jarvislabs_status(
+            "pausing", "Remote GPU is pausing on JarvisLabs…")
+        return jarvislabs_payload()
+    template = _jarvislabs_template(instance)
+    _jarvislabs_request(
+        "POST", _jarvislabs_base_for(instance),
+        f"templates/{template}/pause", params={"machine_id": machine_id})
+    _remote_billing_stop_for_pause()
+    why = (f"after {jarvislabs_idle_minutes():g} idle minutes"
+           if reason == "idle" else "from Admin")
+    _set_jarvislabs_status(
+        "pausing",
+        f"Auto-pause sent {why}: JarvisLabs is pausing the remote GPU. "
+        "Compute billing stops; your files stay saved.")
+    threading.Thread(target=_jarvislabs_confirm_paused,
+                     args=(machine_id,), daemon=True).start()
+    return jarvislabs_payload()
+
+
+def _jarvislabs_confirm_paused(machine_id):
+    try:
+        status, _inst = _jarvislabs_poll_until(
+            machine_id, {"paused"}, timeout_seconds=300, interval=5)
+        if status.lower() == "paused":
+            _set_jarvislabs_status(
+                "paused", "Remote GPU paused on JarvisLabs. Compute "
+                "billing is stopped; storage still bills a little. "
+                "Press Resume in Admin when you are back.")
+        else:
+            _set_jarvislabs_status(
+                "error", "JarvisLabs accepted the pause but the GPU "
+                f"still reports '{status or 'unknown'}'. Check your "
+                "JarvisLabs dashboard to be sure billing stopped.")
+    except Exception as e:
+        _set_jarvislabs_status(
+            "error", "Could not confirm the JarvisLabs pause: "
+            + str(e) + " Check your JarvisLabs dashboard.")
+
+
+def jarvislabs_resume():
+    """Resume in a background thread (it can take minutes) and poll
+    until Running. Returns immediately with status resuming."""
+    global _jarvis_action_running
+    with _jarvis_lock:
+        if _jarvis_action_running:
+            return jarvislabs_payload()
+        _jarvis_action_running = True
+    _set_jarvislabs_status(
+        "resuming", "Resuming the remote GPU on JarvisLabs… this can "
+        "take a minute or two. Models reload after it wakes.")
+    threading.Thread(target=_jarvislabs_resume_thread, daemon=True).start()
+    return jarvislabs_payload()
+
+
+def _jarvislabs_resume_thread():
+    global _jarvis_action_running
+    try:
+        machine_id = jarvislabs_machine_id()
+        instance = jarvislabs_fetch_instance(machine_id)
+        status = _jarvislabs_remote_status(instance, machine_id)
+        if status.lower() == "running":
+            _remote_billing_start_after_resume()
+            mark_activity("resume")
+            _set_jarvislabs_status(
+                "running", "Remote GPU is already running on JarvisLabs.")
+            return
+        if status.lower() == "pausing":
+            status, instance = _jarvislabs_poll_until(
+                machine_id, {"paused"}, timeout_seconds=300, interval=5)
+            if status.lower() != "paused":
+                raise JarvisLabsError(
+                    "The GPU is still pausing. Wait a minute, then "
+                    "press Resume again.")
+        template = _jarvislabs_template(instance)
+        payload = {"machine_id": int(machine_id), "is_reserved": True}
+        for out_key, in_keys in (
+                ("gpu_type", ("gpu_type",)),
+                ("num_gpus", ("num_gpus",)),
+                ("storage", ("storage", "storage_gb")),
+                ("name", ("name", "machine_name")),
+                ("http_ports", ("http_ports",)),
+                ("script_id", ("script_id",)),
+                ("script_args", ("script_args",)),
+                ("fs_id", ("fs_id",)),
+                ("is_spot", ("is_spot",))):
+            for in_key in in_keys:
+                value = instance.get(in_key)
+                if value not in (None, ""):
+                    payload[out_key] = value
+                    break
+        resp = _jarvislabs_request(
+            "POST", _jarvislabs_base_for(instance),
+            f"templates/{template}/resume", payload=payload, timeout=60)
+        resp_instance = _jarvislabs_instance_from(resp)
+        new_id = str(resp_instance.get("machine_id")
+                     or resp.get("machine_id") or "").strip()
+        if new_id.isdigit() and new_id != machine_id:
+            machine_id = new_id
+            CONFIG["jarvislabs_machine_id"] = new_id
+            save_config()
+        status, _inst = _jarvislabs_poll_until(
+            machine_id, {"running"}, timeout_seconds=900, interval=5)
+        if status.lower() != "running":
+            raise JarvisLabsError(
+                "Resume was sent but the GPU still reports "
+                f"'{status or 'unknown'}'. Check your JarvisLabs "
+                "dashboard; it may still be waking up.")
+        _remote_billing_start_after_resume()
+        mark_activity("resume")
+        _set_jarvislabs_status(
+            "running", "Remote GPU is running again on JarvisLabs. If "
+            "generation cannot connect, restart your SSH/https tunnel "
+            "to ComfyUI, then Test connection in Admin.")
+    except Exception as e:
+        _set_jarvislabs_status(
+            "error", "Resume failed: " + str(e))
+    finally:
+        with _jarvis_lock:
+            _jarvis_action_running = False
+
+
+def jarvislabs_check_status():
+    machine_id = jarvislabs_machine_id()
+    instance = jarvislabs_fetch_instance(machine_id)
+    status = _jarvislabs_remote_status(instance, machine_id)
+    low = status.lower() or "unknown"
+    if low == "paused":
+        _remote_billing_stop_for_pause()
+        message = ("Remote GPU is paused on JarvisLabs. Compute billing "
+                   "is stopped; storage still bills a little.")
+    elif low == "running":
+        message = "Remote GPU is running on JarvisLabs (billing active)."
+    else:
+        message = f"JarvisLabs reports the remote GPU as: {status or 'unknown'}."
+    _set_jarvislabs_status(low, message)
+    return jarvislabs_payload()
+
+
+def jarvislabs_watchdog_check(now=None):
+    """One watchdog pass (also directly unit-testable with mocks)."""
+    global _jarvis_next_retry_at
+    now = time.time() if now is None else now
+    if not CONFIG.get("jarvislabs_auto_pause_enabled"):
+        return None
+    if engine_mode() != "remote":
+        return None
+    if not (str(CONFIG.get("jarvislabs_api_key") or "").strip()
+            and jarvislabs_machine_id()):
+        return None
+    if jarvislabs_status_value() in ("paused", "pausing", "resuming"):
+        return None
+    if now < _jarvis_next_retry_at:
+        return None
+    if persona_busy():
+        return None
+    with _activity_lock:
+        idle = now - _last_activity_at
+    if idle < jarvislabs_idle_minutes() * 60.0:
+        return None
+    try:
+        return jarvislabs_pause(reason="idle")
+    except Exception as e:
+        _jarvis_next_retry_at = now + 300
+        _set_jarvislabs_status(
+            "error", "Auto-pause failed: " + str(e) +
+            " Persona will retry in 5 minutes. Until then the rented "
+            "GPU may still be billing — pause it in your JarvisLabs "
+            "dashboard if you are leaving.")
+        return jarvislabs_payload()
+
+
+def _jarvislabs_watchdog_thread():
+    while True:
+        time.sleep(15)
+        try:
+            jarvislabs_watchdog_check()
+        except Exception:
+            pass
+
 
 # --- ComfyUI engine process management (Launch / Stop / Restart buttons) ---
 comfy_process = None
@@ -1049,12 +1599,42 @@ def load_gallery():
         if not isinstance(items, list):
             return []
         changed = False
+        clean = []
+        seen_ids, seen_files, seen_hashes = set(), {}, {}
         for item in items:
-            if isinstance(item, dict):
-                changed = ensure_owner(item) or changed
+            if not isinstance(item, dict) or not item.get("id"):
+                changed = True
+                continue
+            changed = ensure_owner(item) or changed
+            iid = str(item["id"])
+            if iid in seen_ids:
+                changed = True
+                continue
+            seen_ids.add(iid)
+            fname = Path(str(item.get("file") or "")).name
+            # Exact duplicate records pointing at one file (a real cause
+            # of the same picture twice in Originals): keep the first,
+            # merge favorite/assignment flags, never delete the file.
+            if fname and fname in seen_files:
+                keep = seen_files[fname]
+                for flag in ("favorite", "character_id", "character_name"):
+                    if item.get(flag) and not keep.get(flag):
+                        keep[flag] = item[flag]
+                keep["duplicate_records_merged"] = int(keep.get("duplicate_records_merged") or 0) + 1
+                changed = True
+                continue
+            if fname:
+                seen_files[fname] = item
+            digest = str(item.get("content_sha256") or "")
+            if digest and digest in seen_hashes and item.get("duplicate_of") != seen_hashes[digest]:
+                item["duplicate_of"] = seen_hashes[digest]
+                changed = True
+            elif digest:
+                seen_hashes.setdefault(digest, iid)
+            clean.append(item)
         if changed:
-            save_gallery(items)
-        return items
+            save_gallery(clean)
+        return clean
     return []
 
 
@@ -1070,6 +1650,91 @@ def png_dimensions(path):
         pass
     return None
 
+
+
+ASSET_KINDS = ("loras", "wardrobe", "settings", "poses", "faces")
+PASS_PARENT_FIELDS = ("refined_from", "detailed_from", "upscaled_from", "inpainted_from")
+
+def pass_parent_id(item):
+    for f in PASS_PARENT_FIELDS:
+        if item.get(f):
+            return str(item[f])
+    return str(item["parent_id"]) if item.get("parent_id") else None
+
+def pass_label(item):
+    if item.get("pass_label"):
+        return str(item["pass_label"])
+    if item.get("refined_from"):
+        return "auto-refine" if item.get("auto_refine") else "refine"
+    if item.get("detailed_from"):
+        return "detail"
+    if item.get("upscaled_from"):
+        return f"upscale {item.get('upscale_factor') or ''}x".strip()
+    if item.get("inpainted_from"):
+        return "region edit"
+    return "original"
+
+def clean_pass_item(item, label):
+    """Copy for a refine/detail/upscale/edit pass WITHOUT inheriting
+    collection/favorite/imported/blend/reference-set flags. Inheriting
+    collection='original' via dict(item) was the duplicate bug: the
+    polished pass landed in Originals beside its own source."""
+    out = dict(item)
+    for k in ("collection", "favorite", "imported", "imported_from",
+              "blend_references", "duplicate_of", "duplicate_records_merged",
+              "reference_set", "reference_set_id", "reference_shot",
+              "pass_count", "pass_labels", "passes"):
+        out.pop(k, None)
+    out["parent_id"] = item.get("id")
+    out["root_id"] = item.get("root_id") or pass_parent_id(item) or item.get("id")
+    out["pass_label"] = label
+    return out
+
+def group_gallery_passes(items):
+    """Annotate pass chains; return (visible, intermediates, by_id).
+    Auto-refine/detail intermediates group under their final keeper;
+    manual passes stay visible as their own images."""
+    by_id = {str(i.get("id")): i for i in items if i.get("id")}
+    children = {}
+    for i in items:
+        pid = pass_parent_id(i)
+        if pid and pid in by_id:
+            children.setdefault(pid, []).append(i)
+    def root_of(item):
+        seen, cur = set(), item
+        while True:
+            pid = pass_parent_id(cur)
+            if not pid or pid not in by_id or pid in seen:
+                return cur
+            seen.add(str(cur.get("id")))
+            cur = by_id[pid]
+    def chain(root):
+        out, stack = [], [root]
+        while stack:
+            cur = stack.pop(0)
+            if cur in out:
+                continue
+            out.append(cur)
+            stack.extend(children.get(str(cur.get("id")), []))
+        return sorted(out, key=lambda x: x.get("created_at") or 0)
+    intermediates = set()
+    for i in items:
+        for child in children.get(str(i.get("id")), []):
+            if child.get("auto_refine") or child.get("auto_detail"):
+                intermediates.add(str(i.get("id")))
+    for i in items:
+        root = root_of(i)
+        members = chain(root)
+        if len(members) > 1:
+            i["root_id"] = root.get("id")
+            i["pass_count"] = len(members)
+            i["pass_labels"] = [pass_label(m) for m in members]
+            i["passes"] = [{"id": m.get("id"), "file": m.get("file"),
+                            "label": pass_label(m),
+                            "rating": m.get("rating")} for m in members]
+            i["is_pass_intermediate"] = str(i.get("id")) in intermediates
+    visible = [i for i in items if not i.get("duplicate_of")]
+    return visible, intermediates, by_id
 
 def enrich_gallery_items(items):
     """Fill width/height from the actual PNG for older gallery items."""
@@ -1199,6 +1864,80 @@ def _clean_str_dict(value, max_keys=32, key_limit=64, val_limit=300):
     return out
 
 
+
+def sanitize_asset_library(value, gallery_ids=None, existing=None):
+    src = value if isinstance(value, dict) else (existing or {})
+    out = {}
+    for kind in ASSET_KINDS:
+        ids = []
+        for raw in (src.get(kind) or [])[:500]:
+            iid = str(raw)
+            if _ID_RE.match(iid) and iid not in ids and (gallery_ids is None or iid in gallery_ids):
+                ids.append(iid)
+        out[kind] = ids
+    return out
+
+def sanitize_lora_meta(value, existing=None):
+    src = value if isinstance(value, dict) else (existing or {})
+    versions = []
+    for v in (src.get("versions") or [])[:50]:
+        if not isinstance(v, dict):
+            continue
+        fname = Path(str(v.get("filename") or v.get("file") or "")).name[:200]
+        if not fname:
+            continue
+        versions.append({
+            "id": str(v.get("id") or uuid.uuid4().hex[:12])[:64],
+            "version": max(1, int(v.get("version") or len(versions) + 1)),
+            "filename": fname,
+            "stored_file": Path(str(v.get("stored_file") or fname)).name[:220],
+            "trigger": _cap_text(v.get("trigger"), 100).strip() or None,
+            "family": _cap_text(v.get("family") or "sdxl", 40).strip() or "sdxl",
+            "status": _cap_text(v.get("status") or "ready", 40),
+            "rating": "sfw" if v.get("rating") == "sfw" else "nsfw",
+            "training_count": max(0, int(v.get("training_count") or 0)),
+            "size": max(0, int(v.get("size") or 0)),
+            "sha256": _cap_text(v.get("sha256"), 64) or None,
+            "created_at": int(v.get("created_at") or time.time()),
+        })
+    active = str(src.get("active_id") or "")
+    if active not in {v["id"] for v in versions}:
+        active = versions[-1]["id"] if versions else None
+    training = src.get("training") if isinstance(src.get("training"), dict) else {}
+    return {"versions": versions, "active_id": active,
+            "training": {k: training.get(k) for k in
+                         ("status", "job_id", "message", "image_count", "started_at")
+                         if training.get(k) is not None}}
+
+def active_lora(char):
+    meta = sanitize_lora_meta((char or {}).get("lora"))
+    return next((v for v in meta["versions"] if v["id"] == meta["active_id"]), None)
+
+def lora_dir(char_id):
+    if not _ID_RE.match(str(char_id or "")):
+        raise ValueError("Invalid character id.")
+    return LORAS / str(char_id)
+
+def training_guidance(items):
+    n = len(items)
+    prompts = " ".join(str(i.get("prompt") or "").lower() for i in items)
+    hints = []
+    if n < 5:
+        hints.append("Add at least 5 images to start; 10-15 varied images train much better.")
+    elif n < 10:
+        hints.append("Workable start. 10-15 varied images loosen memorization of single photos.")
+    elif n <= 30:
+        hints.append("Good training-set size.")
+    else:
+        hints.append("Large set: keep the most varied, highest-quality images; duplicates teach little.")
+    for label, words in (("a profile view", ("profile", "side view")),
+                         ("a full-body shot", ("full body", "full-body")),
+                         ("a close face shot", ("close-up", "close up", "face front"))):
+        if items and not any(w in prompts for w in words):
+            hints.append(f"Consider adding {label}.")
+    outfits = len({str((i.get("wardrobe") or {}).get("preset")) for i in items if isinstance(i.get("wardrobe"), dict)})
+    return {"count": n, "variety_outfits": outfits, "hints": hints}
+
 def sanitize_character(body, existing=None):
     if not isinstance(body, dict):
         raise ValueError("Character data must be an object.")
@@ -1224,7 +1963,10 @@ def sanitize_character(body, existing=None):
         if value not in gallery_ids:
             raise ValueError(f"Selected {field} was not found in the gallery.")
         return value
-    lora = body.get("lora_filename")
+    lora = body.get("lora_filename") or (existing or {}).get("lora_filename")
+    _active = active_lora({"lora": body.get("lora") or (existing or {}).get("lora")})
+    if _active:
+        lora = _active["filename"]
     lora = Path(str(lora)).name[:200] if lora else None
     now = int(time.time())
     return {
@@ -1239,9 +1981,11 @@ def sanitize_character(body, existing=None):
         "dislikes": _cap_text(body.get("dislikes"), 2000),
         "default_portrait_id": image_ref("default_portrait_id"),
         "reference_id": image_ref("reference_id"),
-        "wardrobe": sanitize_wardrobe(body.get("wardrobe"), gallery_ids),
+        "wardrobe": sanitize_wardrobe(body.get("wardrobe") if body.get("wardrobe") is not None else (existing or {}).get("wardrobe"), gallery_ids),
+        "asset_library": sanitize_asset_library(body.get("asset_library"), gallery_ids, (existing or {}).get("asset_library")),
+        "lora": sanitize_lora_meta(body.get("lora"), (existing or {}).get("lora")),
         "lora_filename": lora or None,
-        "lora_trigger": _cap_text(body.get("lora_trigger"), 100).strip() or None,
+        "lora_trigger": _cap_text(body.get("lora_trigger") or (_active or {}).get("trigger") or (existing or {}).get("lora_trigger"), 100).strip() or None,
         "owner": normalize_owner(body.get("owner") or (existing or {}).get("owner")),
         "created_at": (existing or {}).get("created_at") or now,
         "updated_at": now,
@@ -1259,6 +2003,15 @@ def enrich_character(char):
     # character_id, so the count can never drift from the gallery.
     out["image_count"] = sum(1 for i in gallery_items
                              if i.get("character_id") == char.get("id"))
+    out["asset_library"] = sanitize_asset_library(char.get("asset_library"),
+        {i.get("id") for i in gallery_items})
+    out["asset_counts"] = {k: len(v) for k, v in out["asset_library"].items()}
+    out["lora"] = sanitize_lora_meta(char.get("lora"))
+    _act = active_lora(out)
+    out["lora_active"] = _act
+    if _act:
+        out["lora_filename"] = _act["filename"]
+        out["lora_trigger"] = _act.get("trigger") or out.get("lora_trigger")
     for field, prefix in (("default_portrait_id", "portrait"),
                           ("reference_id", "reference"),
                           (None, "wardrobe_reference")):
@@ -1620,6 +2373,24 @@ def send_chat_message(conv_id, user_text):
             "messages": conv.get("messages") or []}
 
 
+_send_chat_message_impl = send_chat_message
+
+
+def send_chat_message(conv_id, user_text):
+    """Activity/busy wrapper: chat counts as use, and the auto-pause
+    watchdog must never pause mid-reply."""
+    global _chat_inflight
+    mark_activity("chat")
+    with _activity_lock:
+        _chat_inflight += 1
+    try:
+        return _send_chat_message_impl(conv_id, user_text)
+    finally:
+        with _activity_lock:
+            _chat_inflight = max(0, _chat_inflight - 1)
+        mark_activity("chat")
+
+
 def image_dimensions(blob, ext):
     """Best-effort (width, height) from PNG/JPEG/WebP headers, else (0,0)."""
     try:
@@ -1684,13 +2455,192 @@ def import_image(blob, filename, rating, owner=None):
         "imported": True, "imported_from": Path(str(filename)).name[:200],
         "checkpoint": "imported", "width": width, "height": height,
         "owner": normalize_owner(owner),
+        "content_sha256": hashlib.sha256(blob).hexdigest(),
         "created_at": int(time.time()),
     }
+    item["root_id"] = item["id"]; item["pass_label"] = "original"
     items = load_gallery()
     items.insert(0, item)
     save_gallery(items)
     return item
 
+
+
+# --- Asset library + character LoRA (v0.20.9) ---
+LORA_MAX_BYTES = 500 * 1024 * 1024
+
+def _get_character(char_id):
+    char = next((c for c in load_characters() if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    return char
+
+def _save_character_record(char):
+    with characters_lock:
+        items = load_characters()
+        for idx, old in enumerate(items):
+            if old.get("id") == char.get("id"):
+                char["updated_at"] = int(time.time())
+                items[idx] = char
+                save_characters(items)
+                return enrich_character(char)
+    raise LookupError("character not found")
+
+def update_asset_library(char_id, kind, ids, action):
+    if kind not in ASSET_KINDS:
+        raise ValueError("Asset kind must be one of: " + ", ".join(ASSET_KINDS))
+    if action not in ("add", "remove"):
+        raise ValueError("Action must be add or remove.")
+    if not isinstance(ids, list) or not ids or len(ids) > 500:
+        raise ValueError("Select at least one image (max 500).")
+    char = _get_character(char_id)
+    gallery = {i.get("id"): i for i in load_gallery()}
+    wanted = [str(i) for i in ids]
+    missing = [i for i in wanted if i not in gallery]
+    if missing:
+        raise ValueError(f"{len(missing)} selected image(s) were not found in the gallery.")
+    if action == "add" and state["mode"] == "sfw" and any(gallery[i].get("rating") != "sfw" for i in wanted):
+        raise PermissionError("SFW mode: adult-flagged images cannot be added to an asset bundle.")
+    library = sanitize_asset_library(char.get("asset_library"), set(gallery))
+    before = list(library[kind])
+    if action == "add":
+        for iid in wanted:
+            if iid not in library[kind]:
+                library[kind].append(iid)
+        # Asset images belong to her library; assignment follows.
+        items = load_gallery(); changed = False
+        for item in items:
+            if item.get("id") in wanted and item.get("character_id") != char_id:
+                item["character_id"] = char_id
+                item["character_name"] = char.get("name")
+                changed = True
+        if changed:
+            save_gallery(items)
+    else:
+        library[kind] = [i for i in library[kind] if i not in wanted]
+    char["asset_library"] = library
+    saved = _save_character_record(char)
+    training = [gallery[i] for i in library["loras"] if i in gallery]
+    return {"character": saved, "kind": kind, "action": action,
+            "count": len(library[kind]),
+            "changed": abs(len(library[kind]) - len(before)),
+            "training_guidance": training_guidance(training)}
+
+def validate_safetensors(blob):
+    if len(blob) < 10:
+        raise ValueError("That LoRA file is too small to be a .safetensors file.")
+    header_len = struct.unpack("<Q", blob[:8])[0]
+    if header_len <= 0 or header_len > 100 * 1024 * 1024 or 8 + header_len > len(blob):
+        raise ValueError("That file does not have a valid safetensors header.")
+    try:
+        header = json.loads(blob[8:8 + header_len].decode("utf-8"))
+    except Exception:
+        raise ValueError("That file does not have a valid safetensors header.")
+    if not isinstance(header, dict) or not header:
+        raise ValueError("That safetensors file contains no tensors.")
+    return header
+
+def upload_character_lora(char_id, blob, filename, trigger=None, family="sdxl", rating=None):
+    char = _get_character(char_id)
+    if len(blob) > LORA_MAX_BYTES:
+        raise ValueError("LoRA file is larger than 500 MB.")
+    name = Path(urllib.parse.unquote(str(filename or ""))).name
+    if Path(name).suffix.lower() != ".safetensors":
+        raise ValueError("Upload a .safetensors LoRA file.")
+    validate_safetensors(blob)
+    if rating not in ("sfw", "nsfw"):
+        rating = "sfw" if state["mode"] == "sfw" else "nsfw"
+    if state["mode"] == "sfw" and rating != "sfw":
+        raise PermissionError("SFW mode: adult-flagged LoRAs cannot be imported or shown.")
+    meta = sanitize_lora_meta(char.get("lora"))
+    version = max([v["version"] for v in meta["versions"]], default=0) + 1
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:160] or f"lora-v{version}.safetensors"
+    stored = f"v{version}-{uuid.uuid4().hex[:8]}-{safe}"
+    d = lora_dir(char_id); d.mkdir(parents=True, exist_ok=True)
+    (d / stored).write_bytes(blob)
+    entry = {"id": uuid.uuid4().hex[:12], "version": version,
+             "filename": safe, "stored_file": stored,
+             "trigger": _cap_text(trigger, 100).strip() or None,
+             "family": _cap_text(family or "sdxl", 40).strip() or "sdxl",
+             "status": "ready", "rating": rating,
+             "training_count": len(sanitize_asset_library(char.get("asset_library"))["loras"]),
+             "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest(),
+             "created_at": int(time.time())}
+    meta["versions"].append(entry); meta["active_id"] = entry["id"]
+    meta["training"] = {"status": "ready", "message": f"LoRA v{version} uploaded and active."}
+    char["lora"] = meta; char["lora_filename"] = safe
+    char["lora_trigger"] = entry["trigger"]
+    saved = _save_character_record(char)
+    return {"character": saved, "lora": entry,
+            "message": f"LoRA v{version} saved with {char.get('name')} and set active. "
+                       "For generation, ComfyUI must be able to see a file with this "
+                       "name in its models/loras folder (same name Persona shows)."}
+
+def set_active_lora(char_id, version_id):
+    char = _get_character(char_id)
+    meta = sanitize_lora_meta(char.get("lora"))
+    entry = next((v for v in meta["versions"] if v["id"] == str(version_id)), None)
+    if not entry:
+        raise LookupError("LoRA version not found")
+    if state["mode"] == "sfw" and entry.get("rating") != "sfw":
+        raise PermissionError("That LoRA is adult-flagged and stays off in SFW mode.")
+    meta["active_id"] = entry["id"]; char["lora"] = meta
+    char["lora_filename"] = entry["filename"]; char["lora_trigger"] = entry.get("trigger")
+    return {"character": _save_character_record(char), "lora": entry}
+
+def start_lora_training(char_id, family="sdxl", trigger=None):
+    """Prepare a remote training job. Honest boundary: Persona packages
+    the dataset + config and marks it queued; an actual trainer
+    (ai-toolkit/kohya on the rented box) must run it -- Persona does
+    not pretend a LoRA exists until the file comes back/uploaded."""
+    char = _get_character(char_id)
+    if engine_mode() != "remote":
+        raise PermissionError(
+            "LoRA training needs the rented Remote GPU: switch to Remote "
+            "in the header first. Training on this laptop's 6 GB card "
+            "would be painfully slow and can run out of VRAM; your "
+            "training set stays saved here either way.")
+    gallery = {i.get("id"): i for i in load_gallery()}
+    library = sanitize_asset_library(char.get("asset_library"), set(gallery))
+    items = [gallery[i] for i in library["loras"] if i in gallery]
+    if len(items) < 5:
+        raise ValueError("Add at least 5 images to the LoRAs training set first "
+                         "(10-15 varied images train much better).")
+    if state["mode"] == "sfw" and any(i.get("rating") != "sfw" for i in items):
+        raise PermissionError("SFW mode: the training set contains adult-flagged images.")
+    job_id = uuid.uuid4().hex[:12]
+    job_dir = DATA / "lora_training" / str(char_id) / job_id
+    (job_dir / "images").mkdir(parents=True, exist_ok=True)
+    trigger = _cap_text(trigger, 100).strip() or re.sub(r"[^A-Za-z0-9_]+", "_", str(char.get("name") or "character")).strip("_").lower()
+    manifest = []
+    for idx, item in enumerate(items, 1):
+        src = IMAGES / Path(item.get("file", "")).name
+        if not src.exists():
+            continue
+        arc = f"{idx:03d}{src.suffix.lower()}"
+        shutil.copy2(src, job_dir / "images" / arc)
+        caption = ", ".join(x for x in (trigger, item.get("prompt") or "") if x)[:1000]
+        (job_dir / "images" / (Path(arc).stem + ".txt")).write_text(caption, encoding="utf-8")
+        manifest.append({"file": arc, "gallery_id": item.get("id"),
+                         "rating": item.get("rating")})
+    config = {"character_id": char_id, "character_name": char.get("name"),
+              "family": _cap_text(family or "sdxl", 40), "trigger": trigger,
+              "image_count": len(manifest), "images": manifest,
+              "suggested": {"rank": 16, "steps": max(800, len(manifest) * 100),
+                            "resolution": 1024, "learning_rate": "1e-4"}}
+    (job_dir / "training-config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    meta = sanitize_lora_meta(char.get("lora"))
+    meta["training"] = {"status": "queued_for_remote_trainer", "job_id": job_id,
+                        "image_count": len(manifest), "started_at": int(time.time()),
+                        "message": "Dataset packaged for the rented box. Run the trainer there "
+                                   "(ai-toolkit/kohya), then upload the finished .safetensors "
+                                   "in Gallery > LoRAs; it becomes her next LoRA version."}
+    char["lora"] = meta
+    saved = _save_character_record(char)
+    return {"character": saved, "job_id": job_id, "image_count": len(manifest),
+            "dataset_path": str(job_dir), "config": config,
+            "training_guidance": training_guidance(items),
+            "message": meta["training"]["message"]}
 
 # --- Portable character bundle (v0.16.0) ---
 # Open export/import format: <name>.character.zip with manifest.json,
@@ -1731,6 +2681,9 @@ def export_character_bundle(char_id):
             "lora_trigger": char.get("lora_trigger"),
         },
         "portrait": None, "reference": None, "knowledge": [],
+        "lora": {"versions": [], "active_id": None},
+        "asset_library": {"loras": [], "wardrobe": [], "settings": [],
+                          "poses": [], "faces": []},
         "owner": normalize_owner(char.get("owner")),
     }
     for field, key in (("default_portrait_id", "portrait"),
@@ -1752,6 +2705,39 @@ def export_character_bundle(char_id):
         arc = key + ext
         assets[arc] = src.read_bytes()
         manifest[key] = {"file": arc, "rating": rating}
+    # LoRA versions travel in lora/ with family/trigger/status so the
+    # receiving studio knows exactly what model family she needs.
+    meta = sanitize_lora_meta(char.get("lora"))
+    for v in meta["versions"]:
+        if state["mode"] == "sfw" and v.get("rating") != "sfw":
+            raise PermissionError("A LoRA version is NSFW-flagged, so it cannot be exported in SFW mode.")
+        src = lora_dir(char_id) / Path(v["stored_file"]).name
+        if not src.exists():
+            continue
+        arc = "lora/" + Path(v["stored_file"]).name
+        assets[arc] = src.read_bytes()
+        entry = dict(v); entry["file"] = arc
+        manifest["lora"]["versions"].append(entry)
+        if v["id"] == meta["active_id"]:
+            manifest["lora"]["active_id"] = v["id"]
+    # Asset-library images travel under assets/<kind>/ (training set
+    # included) so LoRAs/Wardrobe/Settings/Poses/Faces survive the move.
+    library = sanitize_asset_library(char.get("asset_library"), set(gallery))
+    for kind in ASSET_KINDS:
+        for iid in library[kind][:100]:
+            item = gallery.get(iid)
+            if not item:
+                continue
+            rating = _bundle_rating(item)
+            if state["mode"] == "sfw" and rating != "sfw":
+                raise PermissionError(f"An image in the {kind} asset bundle is NSFW-flagged, so it cannot be exported in SFW mode.")
+            src = IMAGES / Path(item.get("file", "")).name
+            if not src.exists() or src.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+                continue
+            arc = f"assets/{kind}/{iid}{src.suffix.lower()}"
+            assets[arc] = src.read_bytes()
+            manifest["asset_library"][kind].append(
+                {"file": arc, "rating": rating, "source_id": iid})
     kd = knowledge_dir(char_id)
     if kd.exists():
         for f in sorted(kd.iterdir()):
@@ -1865,6 +2851,50 @@ def import_character_bundle(blob):
     for listed in knowledge_names:
         if sanitize_knowledge_name(listed) not in knowledge_files:
             raise ValueError("Character bundle is missing listed knowledge file: " + listed)
+    lora_manifest = manifest.get("lora") if isinstance(manifest.get("lora"), dict) else {}
+    lora_files = []
+    for entry in (lora_manifest.get("versions") or [])[:50]:
+        if not isinstance(entry, dict) or not entry.get("file"):
+            raise ValueError("Character bundle LoRA entry is malformed.")
+        fname = str(entry["file"]); _validate_bundle_entry(fname)
+        if not fname.startswith("lora/") or "/" in fname[5:] or Path(fname).suffix.lower() != ".safetensors":
+            raise ValueError("Bundle LoRA files must sit directly in lora/ as .safetensors.")
+        if fname not in names:
+            raise ValueError("Character bundle is missing its LoRA file: " + fname)
+        if z.getinfo(fname).file_size > LORA_MAX_BYTES:
+            raise ValueError("Bundle LoRA file is larger than 500 MB.")
+        blob = z.read(fname); validate_safetensors(blob)
+        rating = "sfw" if entry.get("rating") == "sfw" else "nsfw"
+        if state["mode"] == "sfw" and rating != "sfw":
+            raise PermissionError("Bundle contains an NSFW-flagged LoRA; switch to adult mode to import it.")
+        clean = dict(entry); clean["rating"] = rating
+        clean["stored_file"] = Path(fname).name
+        clean["filename"] = Path(str(entry.get("filename") or fname)).name
+        clean["size"] = len(blob); clean["sha256"] = hashlib.sha256(blob).hexdigest()
+        lora_files.append((clean, blob))
+    asset_manifest = manifest.get("asset_library") if isinstance(manifest.get("asset_library"), dict) else {}
+    asset_files = {kind: [] for kind in ASSET_KINDS}
+    for kind in ASSET_KINDS:
+        for entry in (asset_manifest.get(kind) or [])[:100]:
+            if not isinstance(entry, dict) or not entry.get("file"):
+                raise ValueError(f"Character bundle {kind} asset entry is malformed.")
+            fname = str(entry["file"]); _validate_bundle_entry(fname)
+            if not fname.startswith(f"assets/{kind}/") or "/" in fname[len(kind)+8:]:
+                raise ValueError(f"Bundle {kind} assets must sit directly in assets/{kind}/.")
+            if fname not in names:
+                raise ValueError("Character bundle is missing asset file: " + fname)
+            if z.getinfo(fname).file_size > IMPORT_MAX_BYTES:
+                raise ValueError("Bundle asset image is larger than 25 MB.")
+            data = z.read(fname); ext = Path(fname).suffix.lower()
+            magic_ok = ((ext == ".png" and data[:8] == b"\x89PNG\r\n\x1a\n") or
+                        (ext in (".jpg", ".jpeg") and data[:3] == b"\xff\xd8\xff") or
+                        (ext == ".webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
+            if ext not in (".png", ".jpg", ".jpeg", ".webp") or not magic_ok:
+                raise ValueError(f"Bundle {kind} asset is not a real PNG, JPG, or WebP image.")
+            rating = "sfw" if entry.get("rating") == "sfw" else "nsfw"
+            if state["mode"] == "sfw" and rating != "sfw":
+                raise PermissionError("Bundle contains NSFW-flagged asset images; switch to adult mode to import it.")
+            asset_files[kind].append((data, fname, rating))
     # All validation passed: create gallery items, character, knowledge.
     bundle_owner = normalize_owner(manifest.get("owner") or cdata.get("owner"))
     imported_ids = {}
@@ -1888,10 +2918,38 @@ def import_character_bundle(blob):
         items = load_characters()
         items.insert(0, char)
         save_characters(items)
-    if imported_ids:
+    imported_assets = {kind: [] for kind in ASSET_KINDS}
+    for kind in ASSET_KINDS:
+        for data, fname, rating in asset_files[kind]:
+            imported_assets[kind].append(
+                import_image(data, Path(fname).name, rating, owner=bundle_owner)["id"])
+    if lora_files or any(imported_assets.values()):
+        with characters_lock:
+            chars = load_characters()
+            stored = next(c for c in chars if c.get("id") == char["id"])
+            stored["asset_library"] = imported_assets
+            versions = []
+            d = lora_dir(char["id"]); d.mkdir(parents=True, exist_ok=True)
+            for entry, blob in lora_files:
+                (d / entry["stored_file"]).write_bytes(blob)
+                versions.append({k: entry.get(k) for k in
+                    ("id", "version", "filename", "stored_file", "trigger",
+                     "family", "status", "rating", "training_count",
+                     "size", "sha256", "created_at")})
+            stored["lora"] = {"versions": versions,
+                              "active_id": lora_manifest.get("active_id"),
+                              "training": {"status": "ready" if versions else "none"}}
+            act = active_lora(stored)
+            if act:
+                stored["lora_filename"] = act["filename"]
+                stored["lora_trigger"] = act.get("trigger")
+            save_characters(chars)
+            char = stored
+    all_imported = list(imported_ids.values()) + [i for v in imported_assets.values() for i in v]
+    if all_imported:
         items = load_gallery()
         for item in items:
-            if item.get("id") in imported_ids.values():
+            if item.get("id") in all_imported:
                 item["character_id"] = char["id"]
                 item["character_name"] = char["name"]
         save_gallery(items)
@@ -2248,14 +3306,14 @@ def decode_custom_skeleton(value):
         raise ValueError("Custom skeleton must be a real PNG, JPG, or WebP image.")
     return blob
 
-def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None, controlnet=None, wardrobe_ref=None):
+def build_workflow(prompt, negative, seed, reference_name=None, identity_strength=0.8, width=None, height=None, blend=None, steps=None, cfg=None, reference_crop=None, controlnet=None, wardrobe_ref=None, lora=None, extra_refs=None):
     workflow = {
         "1": {"class_type": "CheckpointLoaderSimple",
               "inputs": {"ckpt_name": CONFIG["checkpoint"]}},
         "2": {"class_type": "CLIPTextEncode",
-              "inputs": {"text": prompt, "clip": ["1", 1]}},
+              "inputs": {"text": prompt, "clip": ["30", 1] if lora else ["1", 1]}},
         "3": {"class_type": "CLIPTextEncode",
-              "inputs": {"text": negative, "clip": ["1", 1]}},
+              "inputs": {"text": negative, "clip": ["30", 1] if lora else ["1", 1]}},
         "4": {"class_type": "EmptyLatentImage",
               "inputs": {"width": width or CONFIG["width"], "height": height or CONFIG["height"],
                          "batch_size": 1}},
@@ -2264,7 +3322,7 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
                          "cfg": cfg if cfg is not None else CONFIG["cfg"],
                          "sampler_name": CONFIG["sampler"],
                          "scheduler": CONFIG["scheduler"], "denoise": 1.0,
-                         "model": ["18", 0] if wardrobe_ref else (["12", 0] if blend else (["10", 0] if reference_name else ["1", 0])), "positive": ["23", 0] if controlnet else ["2", 0],
+                         "model": ["40", 0] if extra_refs else (["18", 0] if wardrobe_ref else (["12", 0] if blend else (["10", 0] if reference_name else (["30", 0] if lora else ["1", 0])))), "positive": ["23", 0] if controlnet else ["2", 0],
                          "negative": ["23", 1] if controlnet else ["3", 0], "latent_image": ["4", 0]}},
         # Tiled decode keeps VAE memory low on 6 GB cards.
         "6": {"class_type": "VAEDecodeTiled",
@@ -2285,7 +3343,7 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
         refs = [(reference_name, identity_strength, reference_crop)]
     if refs:
         workflow["9"] = {"class_type": "IPAdapterUnifiedLoader",
-                         "inputs": {"model": ["1", 0], "preset": "PLUS FACE (portraits)"}}
+                         "inputs": {"model": ["30", 0] if lora else ["1", 0], "preset": "PLUS FACE (portraits)"}}
         # Chain one IPAdapter PLUS FACE apply node per reference:
         # A: nodes 8/10, B: nodes 11/12 taking model output of A.
         # When a crop box is present, a built-in ImageCrop node (13/14)
@@ -2319,7 +3377,7 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
         # known, style-transfer weighting. It biases outfit/fabric; it is
         # not a garment-copy guarantee and can still drag pose/composition.
         w_name,w_weight,w_crop=wardrobe_ref
-        base_model=["12",0] if blend else (["10",0] if reference_name else ["1",0])
+        base_model=["12",0] if blend else (["10",0] if reference_name else (["30",0] if lora else ["1",0]))
         workflow["15"]={"class_type":"IPAdapterUnifiedLoader","inputs":{"model":base_model,"preset":"PLUS (high strength)"}}
         workflow["16"]={"class_type":"LoadImage","inputs":{"image":w_name}}
         w_image=["16",0]
@@ -2328,9 +3386,39 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
             workflow["17"]={"class_type":"ImageCrop","inputs":{"image":["16",0],"x":cx,"y":cy,"width":cw,"height":ch}}
             w_image=["17",0]
         workflow["18"]={"class_type":"IPAdapter","inputs":{"model":["15",0],"ipadapter":["15",1],"image":w_image,"weight":w_weight,"start_at":0.0,"end_at":1.0,"weight_type":"style transfer"}}
+    if lora:
+        lora_name, lora_strength = lora
+        workflow["30"] = {"class_type": "LoraLoader", "inputs": {
+            "model": ["1", 0], "clip": ["1", 1], "lora_name": lora_name,
+            "strength_model": lora_strength, "strength_clip": lora_strength}}
+    if extra_refs:
+        # Setting (full-frame style) and/or face-expression references,
+        # chained after identity/wardrobe. Node 40 is always the final
+        # apply node the sampler reads (single-ref case aliases via a
+        # second apply at weight handled by caller list length 1 -> 40).
+        model_ref = ["18", 0] if wardrobe_ref else (["12", 0] if blend else (["10", 0] if reference_name else (["30", 0] if lora else ["1", 0])))
+        ids = ["40"] if len(extra_refs) == 1 else ["38", "40"]
+        for idx, (ref_name, weight, crop, preset, weight_type) in enumerate(extra_refs[:2]):
+            apply_id = ids[idx]
+            load_id, crop_id, loader_id = str(41 + idx * 3), str(42 + idx * 3), str(43 + idx * 3)
+            workflow[loader_id] = {"class_type": "IPAdapterUnifiedLoader",
+                                   "inputs": {"model": model_ref, "preset": preset}}
+            workflow[load_id] = {"class_type": "LoadImage", "inputs": {"image": ref_name}}
+            image_ref = [load_id, 0]
+            if crop:
+                cx, cy, cw, ch = (int(v) for v in crop)
+                workflow[crop_id] = {"class_type": "ImageCrop", "inputs": {
+                    "image": [load_id, 0], "x": cx, "y": cy, "width": cw, "height": ch}}
+                image_ref = [crop_id, 0]
+            workflow[apply_id] = {"class_type": "IPAdapter", "inputs": {
+                "model": [loader_id, 0], "ipadapter": [loader_id, 1],
+                "image": image_ref, "weight": weight, "start_at": 0.0,
+                "end_at": 1.0, "weight_type": weight_type}}
+            model_ref = [apply_id, 0]
     if controlnet:
         # controlnet = (model_name, skeleton_image_name, strength, is_union)
-        cn_model, cn_image, cn_strength, cn_union = controlnet
+        cn_model, cn_image, cn_strength, cn_union = controlnet[:4]
+        cn_end = controlnet[4] if len(controlnet) > 4 else 0.85
         workflow["20"] = {"class_type": "ControlNetLoader",
                           "inputs": {"control_net_name": cn_model}}
         workflow["21"] = {"class_type": "LoadImage",
@@ -2349,11 +3437,11 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
                                      "vae": ["1", 2],
                                      "strength": cn_strength,
                                      "start_percent": 0.0,
-                                     "end_percent": 0.85}}
+                                     "end_percent": cn_end}}
     return workflow
 
 
-def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False, pose_lock_shot=None, pose_preset=None, pose_strength=0.8, custom_skeleton=None, wardrobe=None, wardrobe_reference_item=None):
+def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False, pose_lock_shot=None, pose_preset=None, pose_strength=0.8, custom_skeleton=None, wardrobe=None, wardrobe_reference_item=None, lora_spec=None, setting_item=None, face_item=None, pose_item=None, nuclear_refset=False):
     gen_started = time.time()
     # force_sfw: reference sets are always SFW (they feed public-facing
     # 3D fitting), whatever mode the studio is in.
@@ -2361,6 +3449,11 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     if force_sfw:
         prompt = sanitize_sfw_prompt(prompt, drop_scene=True)
     quality_name, quality_cfg = quality_preset(quality)
+    if nuclear_refset:
+        # Nuclear reference mode: Max steps/detail, but CFG raised
+        # from Max's gentle 3.5 to 5.0 -- prompt obedience is the
+        # whole point here, even at a little skin/anatomy softness.
+        quality_cfg = dict(quality_cfg, cfg=REFSET_NUCLEAR_CFG)
     wardrobe=sanitize_wardrobe(wardrobe)
     wardrobe_text=wardrobe_lock_text(wardrobe,mode)
     if wardrobe_text:
@@ -2440,6 +3533,32 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                 dw,dh=dims; crop=(int(dw*.08),int(dh*.22),int(dw*.84),int(dh*.58))
             wardrobe_ref=(upload_bytes_to_comfy((IMAGES/Path(wardrobe_reference_item.get("file","")).name).read_bytes(),"wardrobe-reference-"+Path(wardrobe_reference_item.get("file","image.png")).name),wardrobe["strength"],crop)
             wardrobe_ref_applied=True
+    extra_refs = []
+    asset_warnings = []
+    for kind, asset_item, weight, preset, wtype in (
+            ("setting", setting_item, 0.45, "PLUS (high strength)", "style transfer"),
+            ("face", face_item, 0.55, "PLUS FACE (portraits)", "standard")):
+        if not asset_item:
+            continue
+        if mode == "sfw" and asset_item.get("rating") != "sfw":
+            asset_warnings.append(f"{kind.title()} reference is adult-flagged, so it was skipped in SFW mode.")
+        elif identity_addon_status() != "ready":
+            asset_warnings.append(f"{kind.title()} reference skipped: IPAdapter add-on is not ready.")
+        else:
+            crop = reference_crop_box(asset_item, True, tight=True) if kind == "face" else None
+            extra_refs.append((upload_bytes_to_comfy(
+                (IMAGES / Path(asset_item.get("file", "")).name).read_bytes(),
+                f"{kind}-reference-" + Path(asset_item.get("file", "image.png")).name),
+                weight, crop, preset, wtype))
+            if kind == "setting":
+                prompt = append_prompt_terms(prompt, "(same setting and background environment:1.2)")
+            else:
+                prompt = append_prompt_terms(prompt, "(same facial expression:1.15)")
+    lora = None
+    if lora_spec:
+        lora = (lora_spec["filename"], max(0.0, min(1.5, float(lora_spec.get("strength", 0.85)))))
+        if lora_spec.get("trigger"):
+            prompt = append_prompt_terms(prompt, str(lora_spec["trigger"]))
     controlnet = None
     pose_lock_applied = False
     pose_warning=None
@@ -2448,17 +3567,24 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
         _status, _cn_model, _cn_union = pose_lock_status()
         if _status == "ready":
             _w = width or CONFIG["width"]; _h = height or CONFIG["height"]
-            if custom_skeleton:
+            if pose_item and pose_item.get("skeleton_file"):
+                _skel_path = DATA / "skeletons" / Path(pose_item["skeleton_file"]).name
+                if _skel_path.exists():
+                    _skel = upload_bytes_to_comfy(_skel_path.read_bytes(), "pose-lock-library.png")
+                else:
+                    _skel = upload_bytes_to_comfy(pose_skeleton_png(requested_pose, _w, _h), "pose-lock-" + requested_pose + ".png")
+                    asset_warnings.append("Pose image has no extracted skeleton yet; use Extract skeleton in Gallery > Poses. Prompt pose wording still applied.")
+            elif custom_skeleton:
                 _blob=decode_custom_skeleton(custom_skeleton)
                 _skel=upload_bytes_to_comfy(_blob,"pose-lock-custom.png")
             else:
                 _skel = upload_bytes_to_comfy(pose_skeleton_png(requested_pose, _w, _h),"pose-lock-" + requested_pose + ".png")
-            _strength=POSE_LOCK_STRENGTH if pose_lock_shot else max(0.0,min(1.2,float(pose_strength)))
-            controlnet = (_cn_model, _skel, _strength, _cn_union)
+            _strength=(POSE_LOCK_NUCLEAR_STRENGTH if nuclear_refset else POSE_LOCK_STRENGTH) if pose_lock_shot else max(0.0,min(1.2,float(pose_strength)))
+            controlnet = (_cn_model, _skel, _strength, _cn_union, 1.0 if nuclear_refset else 0.85)
             pose_lock_applied = True
         else:
             pose_warning=POSE_LOCK_MISSING_MESSAGE
-    workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop, controlnet=controlnet, wardrobe_ref=wardrobe_ref)
+    workflow = build_workflow(prompt, negative, seed, reference_name, identity_strength, width, height, blend=blend, steps=quality_cfg["steps"], cfg=quality_cfg["cfg"], reference_crop=ref_crop, controlnet=controlnet, wardrobe_ref=wardrobe_ref, lora=lora, extra_refs=extra_refs or None)
     client_id = str(uuid.uuid4())
     progress_state.update({"active": True, "prompt_id": None, "value": 0,
                            "max": quality_cfg["steps"], "node": None,
@@ -2515,7 +3641,7 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                 })
                 blob = comfy_request("/view?" + qs, timeout=60)
                 IMAGES.mkdir(parents=True, exist_ok=True)
-                name = f"{int(time.time())}_{seed}.png"
+                name = f"{int(time.time())}_{seed}_{uuid.uuid4().hex[:8]}.png"
                 (IMAGES / name).write_bytes(blob)
                 item = {
                     "id": str(uuid.uuid4()),
@@ -2534,18 +3660,29 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                     "hands_away_from_face": bool(hands_away),
                     "pose": pose, "pose_lock": pose_lock_applied,
                     "pose_preset": pose_preset, "pose_strength": (max(0.0,min(1.2,float(pose_strength))) if pose_preset else None),
-                    "pose_lock_warning": pose_warning,
+                    "pose_lock_warning": pose_warning, "nuclear_refset": bool(nuclear_refset),
                     "wardrobe": wardrobe, "wardrobe_text": wardrobe_text or None,
                     "wardrobe_reference_applied": wardrobe_ref_applied,
                     "wardrobe_warning": wardrobe_warning,
+                    "content_sha256": hashlib.sha256(blob).hexdigest(),
+                    "root_id": None, "pass_label": "original",
+                    "lora": ({"filename": lora[0], "strength": lora[1],
+                              "version": lora_spec.get("version"),
+                              "family": lora_spec.get("family")} if lora else None),
+                    "setting_reference_id": setting_item.get("id") if setting_item else None,
+                    "face_reference_id": face_item.get("id") if face_item else None,
+                    "pose_reference_id": pose_item.get("id") if pose_item else None,
+                    "asset_warning": " ".join(asset_warnings) or None,
                     "checkpoint": CONFIG["checkpoint"], "width": width or CONFIG["width"], "height": height or CONFIG["height"], "size_label": size_label,
                     "quality": quality_name, "steps": quality_cfg["steps"],
                     "cfg": quality_cfg["cfg"],
                     "owner": dict(DEFAULT_OWNER),
-                    "character_id": (character or {}).get("id") if isinstance(character, dict) else None,
+                    "general_mode": bool((character or {}).get("general_mode")) if isinstance(character, dict) else False,
+                    "character_id": None if (isinstance(character, dict) and character.get("general_mode")) else ((character or {}).get("id") if isinstance(character, dict) else None),
                     "character_name": (character or {}).get("name") if isinstance(character, dict) else None,
                     "created_at": int(time.time()), "duration_seconds": round(time.time() - gen_started, 1),
                 }
+                item["root_id"] = item["id"]
                 items = load_gallery()
                 items.insert(0, item)
                 save_gallery(items)
@@ -2656,10 +3793,10 @@ def upscale_image(item, factor):
                     "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
                 blob = comfy_request("/view?" + qs, timeout=120)
                 IMAGES.mkdir(parents=True, exist_ok=True)
-                name = f"{int(time.time())}_{item.get('seed', 0)}_up{factor}x.png"
+                name = f"{int(time.time())}_{item.get('seed', 0)}_up{factor}x_{uuid.uuid4().hex[:8]}.png"
                 (IMAGES / name).write_bytes(blob)
                 dims = png_dimensions(IMAGES / name)
-                new_item = dict(item)
+                new_item = clean_pass_item(item, "upscale")
                 new_item.update({
                     "id": str(uuid.uuid4()), "file": name,
                     "width": dims[0] if dims else (int(w) * factor if w else None),
@@ -2670,6 +3807,7 @@ def upscale_image(item, factor):
                     "created_at": int(time.time()),
                     "duration_seconds": round(time.time() - started, 1),
                 })
+                new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 return new_item
@@ -2799,10 +3937,10 @@ def refine_image(item, denoise=0.35, auto=False, quality=None):
                     "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
                 blob = comfy_request("/view?" + qs, timeout=120)
                 IMAGES.mkdir(parents=True, exist_ok=True)
-                name = f"{int(time.time())}_{seed}_refine.png"
+                name = f"{int(time.time())}_{seed}_refine_{uuid.uuid4().hex[:8]}.png"
                 (IMAGES / name).write_bytes(blob)
                 dims = png_dimensions(IMAGES / name)
-                new_item = dict(item)
+                new_item = clean_pass_item(item, "refine")
                 new_item.update({
                     "id": str(uuid.uuid4()), "file": name, "seed": seed,
                     "width": dims[0] if dims else item.get("width"),
@@ -2813,6 +3951,7 @@ def refine_image(item, denoise=0.35, auto=False, quality=None):
                     "created_at": int(time.time()),
                     "duration_seconds": round(time.time() - started, 1),
                 })
+                new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -2920,10 +4059,10 @@ def detail_image(item, auto=False):
                     "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
                 blob = comfy_request("/view?" + qs, timeout=120)
                 IMAGES.mkdir(parents=True, exist_ok=True)
-                name = f"{int(time.time())}_{seed}_detail.png"
+                name = f"{int(time.time())}_{seed}_detail_{uuid.uuid4().hex[:8]}.png"
                 (IMAGES / name).write_bytes(blob)
                 dims = png_dimensions(IMAGES / name)
-                new_item = dict(item)
+                new_item = clean_pass_item(item, "detail")
                 new_item.update({
                     "id": str(uuid.uuid4()), "file": name, "seed": seed,
                     "width": dims[0] if dims else item.get("width"),
@@ -2935,6 +4074,7 @@ def detail_image(item, auto=False):
                     "created_at": int(time.time()),
                     "duration_seconds": round(time.time() - started, 1),
                 })
+                new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -3081,10 +4221,10 @@ def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
                     "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
                 blob = comfy_request("/view?" + qs, timeout=120)
                 IMAGES.mkdir(parents=True, exist_ok=True)
-                name = f"{int(time.time())}_{seed}_inpaint.png"
+                name = f"{int(time.time())}_{seed}_inpaint_{uuid.uuid4().hex[:8]}.png"
                 (IMAGES / name).write_bytes(blob)
                 dims = png_dimensions(IMAGES / name)
-                new_item = dict(item)
+                new_item = clean_pass_item(item, "region edit")
                 new_item.update({
                     "id": str(uuid.uuid4()), "file": name, "seed": seed,
                     "width": dims[0] if dims else item.get("width"),
@@ -3098,6 +4238,7 @@ def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
                     "duration_seconds": round(time.time() - started, 1),
                 })
                 # Rating + character assignment are inherited via dict(item).
+                new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -3250,6 +4391,72 @@ def delete_images(ids):
             "skipped": len(skipped), "skipped_items": skipped}
 
 
+
+def extract_pose_skeleton(item):
+    """Extract an OpenPose skeleton from a Poses-library image via a
+    ComfyUI preprocessor node (controlnet_aux DWPose/OpenPose) when
+    installed. Honest fallback: plain message + custom skeleton upload
+    / built-in pose presets still work."""
+    if state["mode"] == "sfw" and item.get("rating") != "sfw":
+        raise PermissionError("That pose image is adult-flagged and hidden in SFW mode.")
+    node = None
+    for candidate in ("DWPreprocessor", "OpenposePreprocessor"):
+        try:
+            info = json.loads(comfy_request("/object_info/" + candidate, timeout=5).decode("utf-8"))
+            if isinstance(info, dict) and candidate in info:
+                node = candidate; break
+        except Exception:
+            pass
+    if not node:
+        raise ConnectionError(
+            "Skeleton extraction needs the ComfyUI controlnet_aux add-on "
+            "(DWPose/OpenPose preprocessor) on the engine, which is not "
+            "loaded yet. Install comfyui_controlnet_aux in ComfyUI "
+            "custom_nodes, restart the engine, then Extract skeleton "
+            "again. Until then, built-in pose presets and custom "
+            "skeleton uploads still work.")
+    src_name = upload_reference_to_comfy(item)
+    inputs = {"image": ["1", 0]}
+    if node == "DWPreprocessor":
+        inputs.update({"detect_hand": "enable", "detect_body": "enable",
+                       "detect_face": "enable"})
+    workflow = {"1": {"class_type": "LoadImage", "inputs": {"image": src_name}},
+                "2": {"class_type": node, "inputs": inputs},
+                "3": {"class_type": "SaveImage", "inputs": {
+                    "filename_prefix": "persona-skeleton", "images": ["2", 0]}}}
+    raw = comfy_request("/prompt", {"prompt": workflow, "client_id": str(uuid.uuid4())})
+    prompt_id = json.loads(raw.decode("utf-8"))["prompt_id"]
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        time.sleep(2)
+        try:
+            hist = json.loads(comfy_request("/history/" + urllib.parse.quote(prompt_id)).decode("utf-8"))
+        except Exception:
+            continue
+        entry = hist.get(prompt_id)
+        if not entry:
+            continue
+        for out in entry.get("outputs", {}).values():
+            for img in out.get("images", []):
+                qs = urllib.parse.urlencode({"filename": img["filename"],
+                    "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+                blob = comfy_request("/view?" + qs, timeout=60)
+                d = DATA / "skeletons"; d.mkdir(parents=True, exist_ok=True)
+                name = f"{item.get('id')}.png"
+                (d / name).write_bytes(blob)
+                items = load_gallery()
+                for it in items:
+                    if it.get("id") == item.get("id"):
+                        it["skeleton_file"] = name
+                        it["skeleton_status"] = "ready"
+                        item = it
+                save_gallery(items)
+                return {"item": item, "skeleton_file": name,
+                        "message": "Skeleton extracted. Use this pose now locks generation to it."}
+        if entry.get("status", {}).get("status_str") == "error":
+            raise RuntimeError("ComfyUI skeleton extraction failed; check the engine console.")
+    raise TimeoutError("Skeleton extraction timed out after 5 minutes.")
+
 # --- One generation (shared by /api/generate and the continuous loop) ---
 @usage_job_decorator("image")
 def generate_one(body, progress_callback=None):
@@ -3261,8 +4468,14 @@ def generate_one(body, progress_callback=None):
     negative = str(body.get("negative", "")).strip()
     seed = body.get("seed")
     seed = int(seed) if seed not in (None, "") else random.randint(0, 2**31 - 1)
-    character = body.get("character") or {}
+    general_mode = bool(body.get("general_mode"))
+    character = {"name": "General", "general_mode": True, "setting": {"scene": prompt}} if general_mode else (body.get("character") or {})
     reference_item = None
+    if general_mode:
+        body = dict(body)
+        body.update({"reference_id": None, "blend": None, "wardrobe": {"preset": "none"},
+                     "lora": {"enabled": False}, "face_reference_id": None,
+                     "hands_away_from_face": False, "vary_pose": False})
     if body.get("reference_id"):
         reference_item = next((i for i in load_gallery() if i.get("id") == body["reference_id"]), None)
         if not reference_item:
@@ -3323,6 +4536,41 @@ def generate_one(body, progress_callback=None):
     wardrobe_item=None
     if wardrobe.get("reference_id"):
         wardrobe_item=next((i for i in load_gallery() if i.get("id")==wardrobe["reference_id"]),None)
+    gallery_by_id = {i.get("id"): i for i in load_gallery()}
+    def asset_item(field):
+        iid = body.get(field)
+        if not iid:
+            return None
+        found = gallery_by_id.get(str(iid))
+        if not found:
+            raise ValueError(f"Selected {field} was not found in the gallery.")
+        return found
+    setting_item = asset_item("setting_reference_id")
+    face_item = asset_item("face_reference_id")
+    pose_item = asset_item("pose_reference_id")
+    if pose_item and pose_preset == "none":
+        pose_preset = "standing-relaxed"  # skeleton overrides shape; preset only arms pose lock
+    lora_spec = None
+    lora_body = body.get("lora") if isinstance(body.get("lora"), dict) else {}
+    if lora_body.get("enabled"):
+        char_id = str(lora_body.get("character_id") or (character or {}).get("id") or "")
+        char_rec = next((c for c in load_characters() if c.get("id") == char_id), None)
+        if not char_rec:
+            raise ValueError("Use character LoRA needs a saved, loaded character with a LoRA.")
+        entry = active_lora(char_rec)
+        if lora_body.get("version_id"):
+            entry = next((v for v in sanitize_lora_meta(char_rec.get("lora"))["versions"]
+                          if v["id"] == str(lora_body["version_id"])), entry)
+        if not entry:
+            raise ValueError(f"{char_rec.get('name')} has no LoRA file yet. Upload one or train one in Gallery > LoRAs.")
+        if bool(body.get("_force_sfw")) or state["mode"] == "sfw":
+            if entry.get("rating") != "sfw":
+                raise ValueError("That LoRA is adult-flagged, so it stays off in SFW mode.")
+        try:
+            lora_strength = float(lora_body.get("strength", 0.85))
+        except Exception:
+            lora_strength = 0.85
+        lora_spec = dict(entry); lora_spec["strength"] = max(0.0, min(1.5, lora_strength))
     if progress_callback:
         progress_callback("generating")
     item = generate(prompt, negative, seed, character, reference_item, strength,
@@ -3335,13 +4583,15 @@ def generate_one(body, progress_callback=None):
                     pose_preset=None if pose_preset=="none" else pose_preset,
                     pose_strength=pose_strength,
                     custom_skeleton=pose_body.get("custom_image") if pose_preset=="custom" else None,
-                    wardrobe=wardrobe, wardrobe_reference_item=wardrobe_item)
+                    wardrobe=wardrobe, wardrobe_reference_item=wardrobe_item, nuclear_refset=bool(body.get("_nuclear")),
+                    lora_spec=lora_spec, setting_item=setting_item,
+                    face_item=face_item, pose_item=pose_item)
     try:
         passes = int(body.get("auto_refine_passes", 0))
     except Exception:
         passes = 0
     passes = max(0, min(2, passes))
-    warning = " ".join(x for x in (item.get("pose_lock_warning"),item.get("wardrobe_warning")) if x) or None
+    warning = " ".join(x for x in (item.get("pose_lock_warning"),item.get("wardrobe_warning"),item.get("asset_warning")) if x) or None
     for pass_no in range(passes):
         try:
             if progress_callback:
@@ -3413,6 +4663,7 @@ def _continuous_loop(body):
     finally:
         with continuous_lock:
             continuous_state["running"] = False
+            mark_activity("continuous")
             continuous_state["stop_requested"] = False
             continuous_state["phase"] = "idle"
 
@@ -3475,6 +4726,71 @@ REFERENCE_SETS = DATA / "reference_sets"
 # values even if a client sends different ones.
 REFSET_IDENTITY_STRENGTH = 0.75
 REFSET_QUALITY = "max"
+# NUCLEAR reference mode (v0.20.9, Chris: "YOU WILL DO THIS AND
+# ONLY THIS"): every instruction weighted 1.4-1.6, exhaustive
+# weighted negatives naming every rebellion seen so far, pose lock
+# strength 1.0 across the FULL sampling range (was 0.95 to 85%),
+# CFG 5.0, and automatic candidate retries scored by a backdrop/
+# framing heuristic (no vision model: edge uniformity + ivory
+# closeness + aspect). Honest limit: still a biased checkpoint --
+# nuclear narrows wiggle room to near zero, it cannot make
+# disobedience mathematically impossible. Redo/delete remain.
+REFSET_NUCLEAR_CFG = 5.0
+POSE_LOCK_NUCLEAR_STRENGTH = 1.0
+REFSET_NUCLEAR_DEFAULT_RETRIES = 2
+REFSET_NUCLEAR_COMMON = (
+ "(solo:1.6), (exactly one person only:1.6), (single person alone in frame:1.55), "
+ "(plain seamless warm ivory studio sweep background only:1.6), "
+ "(blank empty featureless studio backdrop:1.55), (indoor photo studio:1.45), "
+ "(even soft diffused lighting:1.45), (no shadows on background:1.45), "
+ "(fully clothed:1.6), (wearing exactly one plain charcoal opaque high-neck fitted yoga outfit:1.55), "
+ "(long sleeves covering arms completely to the wrists:1.55), "
+ "(top covering neck shoulders arms and torso completely:1.55), "
+ "(top hem overlapping the leggings waistband with no gap:1.5), "
+ "(plain charcoal opaque full-length high-waist fitted yoga leggings covering hips and legs completely down to the ankles:1.55), "
+ "(thick opaque fabric:1.5), (charcoal outfit only no other colours:1.45), "
+ "(standing perfectly straight upright:1.55), (both feet flat on the floor:1.55), "
+ "(legs straight:1.5), (arms relaxed at sides away from clothing:1.5), "
+ "(hands empty and visible:1.45), (head level and straight:1.5), "
+ "(neutral relaxed expression:1.45), (mouth closed:1.45), (bare feet:1.4), "
+ "(photorealistic:1.45), (sharp focus:1.45), (full subject in frame with margin:1.5), "
+ "(technical fitting reference photograph:1.5), (nothing else in frame:1.55)")
+REFSET_NUCLEAR_FACE_COMMON = (
+ "(solo:1.6), (exactly one person only:1.6), (single person alone in frame:1.55), "
+ "(plain seamless warm ivory studio sweep background only:1.6), "
+ "(blank empty featureless studio backdrop:1.55), (indoor photo studio:1.45), "
+ "(even soft diffused lighting:1.45), (no shadows on background:1.45), "
+ "(fully clothed:1.6), (wearing exactly one plain charcoal opaque high-neck fitted yoga top covering neck and shoulders completely:1.55), "
+ "(thick opaque fabric:1.5), (head level and straight:1.55), "
+ "(neutral relaxed expression:1.5), (mouth closed:1.45), (eyes open:1.5), "
+ "(photorealistic:1.45), (sharp focus:1.45), (technical fitting reference photograph:1.5), "
+ "(nothing else in frame:1.55)")
+REFSET_NUCLEAR_NEGATIVE = (
+ "(dancing:1.5), (dance pose:1.5), (tongue out:1.5), (purple clothing:1.45), "
+ "(bamboo:1.5), (jungle gym:1.5), (archway:1.5), (ruins:1.5), (holding a camera:1.55), "
+ "(camera in hands:1.55), (arms crossed:1.5), (leaning:1.5), (head tilt:1.5), "
+ "(tilted head:1.5), (kneeling:1.55), (sitting:1.55), (crouching:1.5), (lying down:1.5), "
+ "(one leg raised:1.5), (leg stretch:1.5), (yoga pose:1.5), (stretching:1.5), "
+ "(hands on hips:1.45), (hands on stomach:1.45), (hands on chest:1.5), "
+ "(presenting chest:1.5), (hands pulling clothing:1.55), (top pulled down:1.6), "
+ "(topless:1.6), (nude:1.6), (cleavage:1.55), (midriff:1.55), (sleeveless:1.55), "
+ "(outdoor:1.55), (forest:1.55), (trees:1.5), (garden:1.5), (street:1.5), "
+ "(furniture:1.5), (props:1.5), (window:1.45), (door:1.45), (wall decoration:1.45), "
+ "(patterned backdrop:1.55), (colorful backdrop:1.55), (green screen:1.55), "
+ "(second person:1.6), (extra person:1.6), (collage:1.6), (multiple panels:1.6), "
+ "(cropped head:1.55), (cropped feet:1.55), (head cut off:1.55), (feet cut off:1.55), "
+ "(smiling:1.4), (laughing:1.45), (angry expression:1.45), (glare:1.45), "
+ "(looking away:1.4), (eyes closed:1.5), (hair covering face:1.45), "
+ "(different outfit:1.55), (changed clothes:1.55), (dress:1.5), (skirt:1.5), "
+ "(shorts:1.5), (jeans:1.45), (shoes:1.4), (jewelry:1.35), (hat:1.45), "
+ "(text:1.45), (watermark:1.45), (logo:1.45)")
+REFSET_NUCLEAR_SHOT_LOCK = {
+ "front-full": "(exact front view facing camera directly:1.6), (symmetrical A-pose:1.55), (entire body head to feet visible:1.6)",
+ "side-full": "(exact ninety degree side profile facing left:1.6), (face in profile not facing camera:1.6), (entire body head to feet visible:1.6)",
+ "back-full": "(exact back view facing directly away from camera:1.6), (back of head visible face not visible:1.6), (entire body head to feet visible:1.6)",
+ "face-front": "(exact front face view facing camera directly:1.6), (both eyes visible symmetrical face:1.55)",
+ "face-side": "(exact ninety degree face profile facing left:1.6), (one eye visible profile silhouette:1.55)",
+}
 # Audit note (v0.20.6): _force_sfw does reach generate() and forces
 # SFW mode + rating even in adult mode -- no code leak. The first real
 # set still came out too revealing because "fitted athletic clothing"
@@ -3780,13 +5096,13 @@ def character_description(char):
 def _is_face_shot(shot):
     return str((shot or {}).get("id") or "").startswith("face-")
 
-def build_refset_negative(char, shot=None):
+def build_refset_negative(char, shot=None, nuclear=False):
     """Reference negative for this character: the shared list plus
     grey/silver/white-hair terms, unless her own hair colour is
     intentionally pale (grey/white/platinum/silver). Face shots
     drop the crop negatives (they ARE a close-up) and gain
     hand/torso negatives so hands stay out of frame."""
-    neg = REFSET_NEGATIVE
+    neg = REFSET_NEGATIVE + (", " + REFSET_NUCLEAR_NEGATIVE if nuclear else "")
     if _is_face_shot(shot):
         neg = neg.replace("close-up crop, cropped body, ", "")
         neg = neg + ", " + REFSET_FACE_NEGATIVE
@@ -3796,7 +5112,7 @@ def build_refset_negative(char, shot=None):
         return neg
     return neg + ", " + REFSET_HAIR_NEGATIVE
 
-def build_refset_prompt(char, shot):
+def build_refset_prompt(char, shot, nuclear=False):
     """Full forced-SFW prompt for one reference shot (unit-tested:
     no adult terms survive, solo/studio/framing always present).
     Face shots use the face common block (no arms/hands/full-body
@@ -3804,6 +5120,17 @@ def build_refset_prompt(char, shot):
     when the stored shot prompt predates them."""
     shot_prompt = sanitize_sfw_prompt(shot.get("prompt") or "",
                                       drop_scene=True)
+    if nuclear:
+        # Boost every existing weight in the shot instruction into
+        # the 1.5 band; unweighted clauses stay as support text.
+        shot_prompt = re.sub(r":1\.\d+\)", ":1.55)", shot_prompt)
+        lock = REFSET_NUCLEAR_SHOT_LOCK.get(str(shot.get("id") or ""), "")
+        common = REFSET_NUCLEAR_FACE_COMMON if _is_face_shot(shot) else REFSET_NUCLEAR_COMMON
+        framing = ("(tight head-and-shoulders close-up:1.55), (face filling most of the frame:1.5), "
+                   "(cropped just below the shoulders:1.5), (hands completely out of frame:1.6), "
+                   "(arms out of frame:1.55)") if _is_face_shot(shot) else ""
+        return ", ".join(x for x in [character_description(char), shot_prompt,
+                                     lock, framing, common] if x)
     if _is_face_shot(shot):
         return ", ".join(x for x in [character_description(char),
                                      shot_prompt,
@@ -3865,7 +5192,148 @@ def reference_set_image(char_id, set_id, fname):
         raise LookupError("reference set image not found")
     return f.read_bytes()
 
-def _refset_loop(char, shots, strength=None, quality=None):
+def _png_sample_pixels(path, grid=48):
+    """Sample an 8-bit PNG on a grid (stdlib decoder). Returns
+    (width, height, {(gx,gy):(r,g,b)}) or None. Enough to judge
+    backdrop uniformity without a vision model."""
+    try:
+        blob = pathlib.Path(path).read_bytes() if False else open(path,"rb").read()
+    except Exception:
+        return None
+    if blob[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    import zlib as _z
+    pos, idat, w, h, bit, ctype = 8, b"", 0, 0, 8, 2
+    while pos + 8 <= len(blob):
+        ln = struct.unpack(">I", blob[pos:pos+4])[0]
+        tag = blob[pos+4:pos+8]
+        data = blob[pos+8:pos+8+ln]
+        if tag == b"IHDR":
+            w, h, bit, ctype = struct.unpack(">IIBB", data[:10])
+        elif tag == b"IDAT":
+            idat += data
+        elif tag == b"IEND":
+            break
+        pos += 12 + ln
+    if bit != 8 or ctype not in (0, 2, 6) or not w or not h:
+        return None
+    ch = {0: 1, 2: 3, 6: 4}[ctype]
+    try:
+        raw = _z.decompress(idat)
+    except Exception:
+        return None
+    stride = w * ch
+    rows, prev, p = [], bytearray(stride), 0
+    for _y in range(h):
+        if p + 1 + stride > len(raw):
+            return None
+        filt, line = raw[p], bytearray(raw[p+1:p+1+stride])
+        p += 1 + stride
+        for i in range(stride):
+            a = line[i-ch] if i >= ch else 0
+            b = prev[i]
+            c = prev[i-ch] if i >= ch else 0
+            if filt == 1: line[i] = (line[i] + a) & 255
+            elif filt == 2: line[i] = (line[i] + b) & 255
+            elif filt == 3: line[i] = (line[i] + (a + b)//2) & 255
+            elif filt == 4:
+                pa, pb, pc = abs(b-c), abs(a-c), abs(a+b-2*c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        rows.append(bytes(line)); prev = line
+    samples = {}
+    for gy in range(grid):
+        y = min(h-1, int((gy + 0.5) * h / grid))
+        for gx in range(grid):
+            x = min(w-1, int((gx + 0.5) * w / grid))
+            i = x * ch
+            px = rows[y][i:i+ch]
+            samples[(gx, gy)] = (px[0], px[0], px[0]) if ch == 1 else (px[0], px[1], px[2])
+    return w, h, samples
+
+def refset_compliance(item, shot):
+    """0-100 backdrop/framing compliance heuristic (no vision model):
+    border uniformity + warm-ivory closeness + expected aspect +
+    subject presence in the centre. It cannot judge pose/outfit --
+    pose lock does that -- but it reliably smells outdoor/busy/
+    splattered backdrops, which were half the rebellions."""
+    got = _png_sample_pixels(IMAGES / str(item.get("file") or ""))
+    if not got:
+        return {"score": 50, "reasons": ["could not read image; kept as-is"]}
+    w, h, px = got
+    grid = 48
+    border = [v for (gx, gy), v in px.items()
+              if gx < 3 or gy < 3 or gx >= grid-3 or gy >= grid-3]
+    centre = [v for (gx, gy), v in px.items()
+              if grid//3 <= gx < 2*grid//3 and grid//3 <= gy < 2*grid//3]
+    def mean(vals):
+        return tuple(sum(v[i] for v in vals)/len(vals) for i in range(3))
+    bm = mean(border)
+    variance = sum(sum((v[i]-bm[i])**2 for i in range(3)) for v in border)/len(border)
+    reasons, score = [], 100.0
+    # Uniform border: variance 0 perfect; busy/outdoor borders blow up.
+    penalty = min(45.0, variance / 90.0)
+    score -= penalty
+    if penalty > 12: reasons.append("busy/non-uniform backdrop edges")
+    # Warm ivory closeness (approx 245,240,228), tolerant of shading.
+    dist = sum(abs(bm[i] - t) for i, t in enumerate((245, 240, 228))) / 3
+    penalty = min(30.0, max(0.0, dist - 18) * 0.55)
+    score -= penalty
+    if penalty > 8: reasons.append("backdrop is not warm ivory")
+    fmt = shot.get("format", "portrait")
+    aspect = w / h if h else 0
+    want = {"portrait": (0.55, 0.85), "square": (0.85, 1.18),
+            "landscape": (1.18, 1.9)}.get(fmt, (0.4, 2.0))
+    if not (want[0] <= aspect <= want[1]):
+        score -= 15; reasons.append("unexpected aspect ratio")
+    cm = mean(centre)
+    if sum(abs(cm[i]-bm[i]) for i in range(3)) < 24:
+        score -= 20; reasons.append("centre looks empty (no subject?)")
+    return {"score": max(0, min(100, round(score))),
+            "reasons": reasons or ["backdrop clean, framing sane"]}
+
+def _refset_generate_best(char, shot, ref_id, nuclear, retries, shot_id):
+    """Generate one shot, with nuclear candidate retries: up to
+    `retries` extra attempts, early-stopping when the compliance
+    heuristic is satisfied; best-scoring candidate wins. Losers
+    stay in the gallery unlabeled for inspection."""
+    attempts = []
+    best = None
+    total = 1 + (max(0, min(3, retries)) if nuclear else 0)
+    for attempt in range(1, total + 1):
+        with refset_lock:
+            if refset_state["cancel_requested"]:
+                raise _RefsetCancelled()
+            for sh in refset_state["shots"]:
+                if sh["id"] == shot_id:
+                    sh["phase"] = (f"nuclear attempt {attempt} of {total}"
+                                   if total > 1 else "starting")
+                    sh["attempt"] = attempt
+                    sh["attempts_total"] = total
+        body = {"prompt": build_refset_prompt(char, shot, nuclear),
+                "negative": build_refset_negative(char, shot, nuclear),
+                "character": {"id": char["id"], "name": char.get("name")},
+                "reference_id": ref_id,
+                "identity_strength": REFSET_IDENTITY_STRENGTH,
+                "crop_identity_reference": True,
+                "format": shot.get("format", "portrait"),
+                "resolution": "large", "quality": REFSET_QUALITY,
+                "seed": random.randint(0, 2**31 - 1),
+                "_force_sfw": True, "_pose_lock": shot["id"],
+                "_nuclear": bool(nuclear)}
+        item, _w = generate_one(
+            body, progress_callback=_refset_progress_callback(shot_id))
+        comp = refset_compliance(item, shot) if nuclear else {"score": None, "reasons": []}
+        attempts.append({"gallery_id": item.get("id"),
+                         "seed": item.get("seed"),
+                         "score": comp["score"], "reasons": comp["reasons"]})
+        if best is None or (comp["score"] or 0) > (best[1]["score"] or 0):
+            best = (item, comp)
+        if comp["score"] is not None and comp["score"] >= 82:
+            break  # backdrop/framing compliant; don't burn more renders
+    return best[0], best[1], attempts
+
+def _refset_loop(char, shots, strength=None, quality=None, nuclear=True, retries=REFSET_NUCLEAR_DEFAULT_RETRIES):
     # Deliberately ignore caller-supplied values: reference sets always
     # use the locked cleanest-image recipe.
     strength = REFSET_IDENTITY_STRENGTH
@@ -3878,7 +5346,9 @@ def _refset_loop(char, shots, strength=None, quality=None):
                 "created_at": int(time.time()), "rating": "sfw",
                 "identity_strength": strength, "quality": quality,
                 "pose_lock": pose_lock_status()[0],
-                "pose_lock_strength": POSE_LOCK_STRENGTH,
+                "pose_lock_strength": (POSE_LOCK_NUCLEAR_STRENGTH if nuclear else POSE_LOCK_STRENGTH),
+                "nuclear": bool(nuclear), "nuclear_retries": retries,
+                "cfg": REFSET_NUCLEAR_CFG if nuclear else QUALITY_PRESETS[REFSET_QUALITY]["cfg"],
                 "shots": []}
     ref_id = char.get("reference_id") or char.get("default_portrait_id")
     try:
@@ -3890,20 +5360,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                 refset_state["shots"][i]["status"] = "generating"
                 refset_state["shots"][i]["percent"] = 0
                 refset_state["shots"][i]["phase"] = "starting"
-            prompt = build_refset_prompt(char, shot)
-            body = {"prompt": prompt,
-                    "negative": build_refset_negative(char, shot),
-                    "character": {"id": char["id"],
-                                  "name": char.get("name")},
-                    "reference_id": ref_id,
-                    "identity_strength": strength,
-                    "crop_identity_reference": True,
-                    "format": shot.get("format", "portrait"),
-                    "resolution": "large", "quality": quality,
-                    "_force_sfw": True,
-                    "_pose_lock": shot["id"]}
-            item, _w = generate_one(
-                body, progress_callback=_refset_progress_callback(shot["id"]))
+            item, comp, attempts = _refset_generate_best(
+                char, shot, ref_id, nuclear, retries, shot["id"])
             # Label in gallery + copy into the set folder.
             items = load_gallery()
             for it in items:
@@ -3920,7 +5378,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                      "file": fname, "gallery_id": item.get("id"),
                      "format": shot.get("format", "portrait"),
                      "seed": item.get("seed"),
-                     "prompt": shot["prompt"]}
+                     "prompt": shot["prompt"],
+                     "compliance": comp, "attempts": attempts}
             manifest["shots"].append(entry)
             (out_dir / "manifest.json").write_text(
                 json.dumps(manifest, indent=2), encoding="utf-8")
@@ -3929,6 +5388,8 @@ def _refset_loop(char, shots, strength=None, quality=None):
                 refset_state["shots"][i]["status"] = "done"
                 refset_state["shots"][i]["percent"] = 100
                 refset_state["shots"][i]["phase"] = "done"
+                refset_state["shots"][i]["compliance"] = comp
+                refset_state["shots"][i]["attempts"] = len(attempts)
                 refset_state["shots"][i]["file"] = fname
                 refset_state["shots"][i]["gallery_id"] = item.get("id")
                 refset_state["shots"][i]["image_url"] = (
@@ -3951,6 +5412,7 @@ def _refset_loop(char, shots, strength=None, quality=None):
                     if sh["status"] in ("queued", "generating"):
                         sh["status"] = "cancelled"
             refset_state["running"] = False
+            mark_activity("sculpt")
             refset_state["current"] = None
             refset_state["cancel_requested"] = False
 
@@ -3989,6 +5451,11 @@ def start_reference_set(body):
     # Locked server-side regardless of any client-sent selectors/values.
     strength = REFSET_IDENTITY_STRENGTH
     quality = REFSET_QUALITY
+    nuclear = body.get("nuclear", True) is not False
+    try:
+        retries = max(0, min(3, int(body.get("nuclear_retries", REFSET_NUCLEAR_DEFAULT_RETRIES))))
+    except Exception:
+        retries = REFSET_NUCLEAR_DEFAULT_RETRIES
     with refset_lock:
         if refset_state["running"]:
             raise RuntimeError("A reference set is already generating. "
@@ -4007,11 +5474,12 @@ def start_reference_set(body):
             "error": None, "cancel_requested": False,
             "identity_strength": strength, "quality": quality,
             "redo": False, "redo_shot_id": None,
+            "nuclear": nuclear, "nuclear_retries": retries,
             "pose_lock": pose_lock_status()[0],
             "pose_lock_message": (None if pose_lock_status()[0] == "ready" else POSE_LOCK_MISSING_MESSAGE),
             "started_at": int(time.time())})
     threading.Thread(target=_refset_loop,
-                     args=(char, shots, strength, quality),
+                     args=(char, shots, strength, quality, nuclear, retries),
                      daemon=True).start()
     return refset_state_payload()
 
@@ -4023,7 +5491,7 @@ def _refset_shot_image_url(char_id, set_id, fname, version=None):
     return url + (("&v=" + urllib.parse.quote(str(version)))
                   if version else "")
 
-def _refset_redo_loop(char, set_id, entry):
+def _refset_redo_loop(char, set_id, entry, nuclear=True, retries=REFSET_NUCLEAR_DEFAULT_RETRIES):
     """Regenerate one shot of an existing set with a fresh seed.
 
     On success the new image replaces the set copy (same filename),
@@ -4050,19 +5518,9 @@ def _refset_redo_loop(char, set_id, entry):
                     sh["status"] = "generating"
                     sh["percent"] = 0
                     sh["phase"] = "starting"
-        body = {"prompt": build_refset_prompt(char, shot),
-                "negative": build_refset_negative(char, shot),
-                "character": {"id": char["id"], "name": char.get("name")},
-                "reference_id": ref_id,
-                "identity_strength": REFSET_IDENTITY_STRENGTH,
-                "crop_identity_reference": True,
-                "format": shot["format"], "resolution": "large",
-                "quality": REFSET_QUALITY,
-                "seed": random.randint(0, 2**31 - 1),
-                "_force_sfw": True,
-                    "_pose_lock": shot["id"]}
-        item, _w = generate_one(
-            body, progress_callback=_refset_progress_callback(shot["id"]))
+        item, comp, attempts = _refset_generate_best(
+            char, shot, ref_id, nuclear, retries, shot["id"])
+        body = {"seed": item.get("seed")}
         with refset_lock:
             cancelled = refset_state["cancel_requested"]
         if cancelled:
@@ -4094,6 +5552,8 @@ def _refset_redo_loop(char, set_id, entry):
                           "seed": item.get("seed", body["seed"]),
                           "prompt": shot["prompt"],
                           "redo_count": int(e.get("redo_count") or 0) + 1,
+                          "compliance": comp, "attempts": attempts,
+                          "nuclear": bool(nuclear),
                           "updated_at": version})
         manifest["updated_at"] = version
         (out_dir / "manifest.json").write_text(
@@ -4123,6 +5583,7 @@ def _refset_redo_loop(char, set_id, entry):
     finally:
         with refset_lock:
             refset_state["running"] = False
+            mark_activity("sculpt")
             refset_state["current"] = None
             refset_state["cancel_requested"] = False
 
@@ -4158,6 +5619,11 @@ def start_reference_redo(body):
                 "Reference sets are always SFW, but this character's "
                 "identity reference is adult-flagged. Set an SFW "
                 "portrait/reference first, then redo the shot.")
+    nuclear = body.get("nuclear", manifest.get("nuclear", True)) is not False
+    try:
+        retries = max(0, min(3, int(body.get("nuclear_retries", manifest.get("nuclear_retries", REFSET_NUCLEAR_DEFAULT_RETRIES)))))
+    except Exception:
+        retries = REFSET_NUCLEAR_DEFAULT_RETRIES
     shots_state = [{"id": e["id"], "label": e.get("label") or e["id"],
                     "status": "queued" if e["id"] == shot_id else "done",
                     "percent": 0 if e["id"] == shot_id else 100,
@@ -4182,9 +5648,10 @@ def start_reference_redo(body):
             "identity_strength": REFSET_IDENTITY_STRENGTH,
             "quality": REFSET_QUALITY,
             "redo": True, "redo_shot_id": shot_id,
+            "nuclear": nuclear, "nuclear_retries": retries,
             "started_at": int(time.time())})
     threading.Thread(target=_refset_redo_loop,
-                     args=(char, set_id, dict(entry)),
+                     args=(char, set_id, dict(entry), nuclear, retries),
                      daemon=True).start()
     return refset_state_payload()
 
@@ -4573,9 +6040,7 @@ def check_for_updates(force=False):
     return update_payload()
 
 def generation_busy():
-    return bool(progress_state.get("active")
-                or continuous_state.get("running")
-                or _usage_job_depth > 0)
+    return persona_busy()
 
 def install_latest_update(confirm=False, automatic=False):
     payload = check_for_updates(force=True)
@@ -4699,6 +6164,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/engine/mode":
             self.send_json(engine_mode_payload())
+            return
+        if path == "/api/engine/jarvislabs":
+            self.send_json(jarvislabs_payload())
             return
         if path == "/api/progress":
             payload = dict(progress_state)
@@ -4896,37 +6364,45 @@ class Handler(BaseHTTPRequestHandler):
             items = load_gallery()
             if state["mode"] == "sfw":
                 items = [i for i in items if i.get("rating") == "sfw"]
-            # Originals: auto-refine intermediates (marked), plus older
-            # images that a refined copy was made from.
-            refined_from_ids = {i.get("refined_from") for i in items if i.get("refined_from")}
-            def is_original(i):
-                return i.get("collection") == "original" or i.get("id") in refined_from_ids
-            originals = [i for i in items if is_original(i)]
-            main = [i for i in items if not is_original(i)]
+            # Dedupe + pass grouping (v0.20.9): exact duplicate records
+            # merged in load_gallery; auto-refine/detail intermediates
+            # group under their keeper instead of showing near-identical
+            # copies side by side. Originals = one grouped card per chain.
+            items, intermediates, by_id = group_gallery_passes(items)
+            def is_intermediate(i):
+                return str(i.get("id")) in intermediates
+            roots_seen, originals = set(), []
+            for i in items:
+                if is_intermediate(i) or i.get("collection") == "original":
+                    root = str(i.get("root_id") or i.get("id"))
+                    if root not in roots_seen:
+                        roots_seen.add(root)
+                        originals.append(by_id.get(root, i))
+            main = [i for i in items if not is_intermediate(i)]
             gallery = main[:48]
             archive = main[48:]
             favorites = [i for i in items if i.get("favorite")]
-            modified = [i for i in items if i.get("upscale_factor")
+            modified_all = [i for i in main if i.get("upscale_factor")
                         or i.get("refined_from") or i.get("detailed_from")
                         or i.get("inpainted_from")]
-            # Auto = auto-refine passes (flagged since v0.17.0); everything
-            # else modified (clicked Refine/Detail/Upscale, plus legacy
-            # refined images from before the flag existed) is Manual.
-            modified_auto = [i for i in modified if i.get("auto_refine")]
-            modified_manual = [i for i in modified if not i.get("auto_refine")]
-            # Uploads: images brought in from elsewhere (image import, plus
-            # portrait/reference images restored from character bundles).
-            uploads = [i for i in items if i.get("imported")]
-            # Blended: generations made from two identity references.
-            blended = [i for i in items if i.get("blend_references")]
+            modified_auto = [i for i in modified_all if i.get("auto_refine") or i.get("auto_detail")]
+            modified_manual = [i for i in modified_all if i not in modified_auto]
+            modified = modified_all
+            uploads = [i for i in main if i.get("imported") and not pass_parent_id(i)]
+            blended = [i for i in main if i.get("blend_references") and not pass_parent_id(i)]
             character_filter = (qs.get("character") or [""])[0]
-            character_images = [i for i in items
+            asset_character = (qs.get("asset_character") or [character_filter])[0]
+            asset_char = next((c for c in load_characters()
+                               if c.get("id") == asset_character), None)
+            library = sanitize_asset_library((asset_char or {}).get("asset_library"),
+                                             set(by_id))
+            asset_pools = {kind: [by_id[i] for i in library[kind] if i in by_id]
+                           for kind in ASSET_KINDS}
+            character_images = [i for i in main
                                 if character_filter
                                 and i.get("character_id") == character_filter]
-            # Owner filter (Admin search "View matching images"): presence
-            # of the parameter matters — owner= (empty) means all owners.
             owner_filter = (qs.get("owner") or [""])[0] if "owner" in qs else None
-            owner_images = [i for i in items
+            owner_images = [i for i in main
                             if owner_filter is not None
                             and owner_matches(i, owner_filter)]
             sub = (qs.get("sub") or ["all"])[0]
@@ -4940,22 +6416,20 @@ class Handler(BaseHTTPRequestHandler):
                       "uploads": len(uploads), "blended": len(blended),
                       "character_images": len(character_images),
                       "owner_images": len(owner_images)}
-            if tab == "originals":
-                pool, per_page = originals, 96
-            elif tab == "archive":
-                pool, per_page = archive, 96
-            elif tab == "favorites":
-                pool, per_page = favorites, 96
-            elif tab == "modified":
+            counts.update({kind: len(asset_pools[kind]) for kind in ASSET_KINDS})
+            pools = {"originals": originals, "archive": archive,
+                     "favorites": favorites, "uploads": uploads,
+                     "blended": blended, "gallery": gallery}
+            pools.update(asset_pools)
+            if tab == "modified":
                 pool = {"auto": modified_auto, "manual": modified_manual}.get(sub, modified)
                 per_page = 96
-            elif tab == "uploads":
-                pool, per_page = uploads, 96
-            elif tab == "blended":
-                pool, per_page = blended, 96
+            elif tab in pools:
+                pool = pools[tab]
+                per_page = 48 if tab == "gallery" else 96
             else:
                 tab, pool, per_page = "gallery", gallery, 48
-            if character_filter:
+            if character_filter and tab not in ASSET_KINDS:
                 pool, per_page = character_images, 96
             if owner_filter is not None:
                 pool = [i for i in owner_images
@@ -4970,6 +6444,11 @@ class Handler(BaseHTTPRequestHandler):
                             "character_filter": character_filter or None,
                             "owner_filter": owner_filter,
                             "counts": counts,
+                            "asset_character": asset_character or None,
+                            "asset_character_name": (asset_char or {}).get("name"),
+                            "training_guidance": training_guidance(asset_pools["loras"]),
+                            "lora": sanitize_lora_meta((asset_char or {}).get("lora")),
+                            "engine_mode": engine_mode(),
                             "items": enrich_gallery_items(chunk)})
             return
         if path.startswith("/images/"):
@@ -5064,6 +6543,25 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self.send_json({"error": str(e)}, code=400); return
             self.send_json({"model": meta}); return
+        m = re.match(r"^/api/characters/([A-Za-z0-9_-]{1,64})/lora/upload$", path)
+        if m:
+            length = int(self.headers.get("Content-Length", 0))
+            if length > LORA_MAX_BYTES:
+                self.send_json({"error": "LoRA file is larger than 500 MB."}, code=400); return
+            blob = self.rfile.read(length) if length else b""
+            try:
+                result = upload_character_lora(
+                    m.group(1), blob, self.headers.get("X-Filename", ""),
+                    trigger=urllib.parse.unquote(self.headers.get("X-Trigger", "")),
+                    family=self.headers.get("X-Family", "sdxl"),
+                    rating=str(self.headers.get("X-Rating", "")).lower() or None)
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404); return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json(result); return
         if path == "/api/characters/import":
             length = int(self.headers.get("Content-Length", 0))
             if length > BUNDLE_MAX_UNCOMPRESSED:
@@ -5113,6 +6611,36 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
         except Exception:
             self.send_json({"error": "invalid JSON"}, code=400)
+            return
+        if path in ("/api/generate", "/api/generate/continuous",
+                    "/api/upscale", "/api/refine", "/api/detail",
+                    "/api/inpaint", "/api/sculpt/reference-set/start",
+                    "/api/sculpt/reference-set/redo", "/api/characters"):
+            mark_activity(path.rsplit("/", 1)[-1] or "activity")
+        if path == "/api/engine/jarvislabs/settings":
+            try:
+                self.send_json(save_jarvislabs_settings(body))
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path in ("/api/engine/jarvislabs/pause",
+                    "/api/engine/jarvislabs/resume",
+                    "/api/engine/jarvislabs/check"):
+            try:
+                if path.endswith("/pause"):
+                    if persona_busy():
+                        raise JarvisLabsError(
+                            "A job is running right now, so the GPU was "
+                            "not paused. Wait for it to finish, then "
+                            "pause.")
+                    result = jarvislabs_pause(reason="manual")
+                elif path.endswith("/resume"):
+                    result = jarvislabs_resume()
+                else:
+                    result = jarvislabs_check_status()
+                self.send_json(result)
+            except JarvisLabsError as e:
+                self.send_json({"error": str(e)}, code=502)
             return
         if path == "/api/chat/settings":
             try:
@@ -5442,6 +6970,51 @@ class Handler(BaseHTTPRequestHandler):
                     "protected image(s) (portrait/reference or "
                     "NSFW in SFW mode).")
             self.send_json(result); return
+        if path == "/api/assets/update":
+            try:
+                result = update_asset_library(str(body.get("character_id") or ""),
+                    str(body.get("kind") or ""), body.get("ids"),
+                    str(body.get("action") or "add"))
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404); return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json(result); return
+        if path == "/api/lora/train":
+            try:
+                result = start_lora_training(str(body.get("character_id") or ""),
+                    family=body.get("family") or "sdxl", trigger=body.get("trigger"))
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404); return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json(result); return
+        if path == "/api/lora/active":
+            try:
+                result = set_active_lora(str(body.get("character_id") or ""),
+                                         body.get("version_id"))
+            except LookupError as e:
+                self.send_json({"error": str(e)}, code=404); return
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403); return
+            self.send_json(result); return
+        if path == "/api/poses/extract":
+            item = next((i for i in load_gallery() if i.get("id") == body.get("id")), None)
+            if not item:
+                self.send_json({"error": "image not found"}, code=404); return
+            try:
+                self.send_json(extract_pose_skeleton(item))
+            except PermissionError as e:
+                self.send_json({"error": str(e)}, code=403)
+            except ConnectionError as e:
+                self.send_json({"error": str(e)}, code=502)
+            except Exception as e:
+                self.send_json({"error": str(e)}, code=500)
+            return
         if path == "/api/generate/stop":
             result = stop_continuous()
             result["message"] = ("Stopping continuous generation after the "
@@ -5560,4 +7133,5 @@ if __name__ == "__main__":
     print(f"Checkpoint: {CONFIG['checkpoint']}")
     print("Mode starts as ADULT. Press Alt+S or ` in the page for SFW.")
     threading.Thread(target=_auto_update_thread, daemon=True).start()
+    threading.Thread(target=_jarvislabs_watchdog_thread, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

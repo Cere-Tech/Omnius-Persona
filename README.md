@@ -168,6 +168,46 @@ speed kills the fun.
 
 ## Version history (newest first)
 
+## Version 0.20.9 Gallery asset library + LoRA + General mode + JarvisLabs idle auto-pause
+
+**Nuclear reference mode:** Sculpt reference sets default to Nuclear — instructions weighted 1.4–1.6, exhaustive weighted negatives, pose lock 1.0 full-range, CFG 5.0, identity 75% + Max, automatic fresh-seed retries (default 2 extra, early-stop when the backdrop/framing check passes) keeping the best candidate. Toggle + retry count in Sculpt; Redo is nuclear too. Near-zero wiggle room, honestly not zero — Redo remains.
+
+Generate and Gallery are separate tabs now. Gallery is the asset
+library: row 1 Gallery/Originals/Archive/Modified/Blended, row 2
+**LoRAs | Wardrobe | Settings | Poses | Faces | ★ Favorites |
+Uploads** — per-character bundles filled by multi-select. LoRAs is
+her training set (count/variety guidance; 5 can start, 10–15 varied
+train better); **Train LoRA** is Remote-only and packages the dataset
+for the rented box, **Upload LoRA .safetensors** adds a version
+(trigger/family/status/active per character, travels in her bundle
+under `lora/` + `assets/`). Generate gains **Use character LoRA** +
+strength, stacking with wardrobe/setting/face references and pose
+lock; Poses extract skeletons when controlnet_aux is on the engine.
+**General mode** checkbox under the scene field: free prompt (cars,
+robots, cats, anything), no character forced, pose/setting optional,
+SFW/adult rules apply, results unassigned. Duplicate fix: passes no
+longer inherit "original" flags (the polished copy beside its source
+in Originals), duplicate records merge safely, and Originals groups
+each pass chain into one badged card. Proof: badge **v0.20.9**,
+Gallery tab with two tab rows, General mode checkbox under the scene.
+
+
+Renting a JarvisLabs GPU no longer depends on remembering to pause
+it. In Admin under **JarvisLabs auto-pause**, save your API key
+(stored only in `config.json`, never shown again) and machine ID,
+pick idle minutes (default **10**), and tick the box. While Remote
+is selected, Persona watches generate / chat / edit / Sculpt
+activity; after the idle time with no job running it pauses the
+instance through the JarvisLabs API — compute billing stops, files
+persist, storage still bills a little. A header **Remote GPU
+paused — Resume** indicator and a toast tell you it happened;
+**Resume** wakes the box and waits until it reports Running
+(saving a new machine ID if JarvisLabs assigns one). Manual
+**Pause GPU now** / **Check GPU status** buttons and plain-English
+errors included. Waking takes a minute or two and your ComfyUI
+tunnel may need a restart after resume. Proof: badge **v0.20.9**
+and the **JarvisLabs auto-pause** section in Admin.
+
 ## Version 0.20.8 Pose lock for reference sets + Generate pose picker + wardrobe lock
 
 Normal generation gets pose lock too: a Generate tab picker
@@ -780,8 +820,9 @@ address generation jobs are sent to changes.
 6. When you finish, switch back to **Local** here **and stop the box at
    the provider**. The session cost ticker in Admin (elapsed time × your
    hourly rate, starting when you switch to Remote) is an estimate and a
-   reminder only — it does not stop the box or stop billing. Idle
-   auto-stop is planned, not built yet.
+   reminder only. On JarvisLabs, arm **auto-pause** in Admin (v0.20.9)
+   and Persona pauses the GPU itself after your chosen idle minutes;
+   on other providers, stop the box yourself.
 
 If Remote is selected but the URL is empty or the box/tunnel is down,
 generation gives a plain error telling you what to check, and the rest of

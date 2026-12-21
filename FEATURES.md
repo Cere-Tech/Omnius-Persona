@@ -19,13 +19,13 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.8**
+> **Version described: 0.20.9**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
 > manual update zips are recognized by the version inside them) — so downloads from different days can always
 > be told apart.
-> **Last updated: 2026-12-20**
+> **Last updated: 2026-12-21**
 
 ## License
 
@@ -58,8 +58,10 @@ every model.
 The header shows the Persona logo (half human face, half wireframe
 mask in bright gold on pure black — reworked 2026-12-20 so it
 stands out at tiny tab sizes) left of the name; the same mark is
-the browser favicon. Seven tabs across the top left: **Characters**, **Chat**, **Generate**,
-**Sculpt**, **Edit**, **Upload**, and **Admin**. Controls live on the left; the big area on
+the browser favicon. Eight tabs across the top left: **Characters**, **Chat**, **Generate**,
+**Gallery**, **Sculpt**, **Edit**, **Upload**, and **Admin**. Generate
+makes images (progress on the right); Gallery is the separate asset
+library where keepers are curated into per-character bundles. Controls live on the left; the big area on
 the right shows whatever that tab works with (character cards, the
 image gallery, or account results). The header always shows the engine
 status, the current version, a **Local Enabled / Remote Enabled**
@@ -296,8 +298,27 @@ will live.
 a private tunnel from your laptop to it (the engine has no login of
 its own, so it must never face the open internet), paste the tunnel
 address into Admin, test the connection, flip to Remote. A **cost
-ticker** shows elapsed time × your hourly rate as a reminder — it does
-not stop the box or the billing; stopping at the provider is on you.
+ticker** shows elapsed time × your hourly rate as a reminder — by
+itself it does not stop the box or the billing.
+**JarvisLabs auto-pause** (Admin, under the engine controls) closes
+that gap for rented JarvisLabs GPUs: save your API key (stored only in
+`config.json`, never shown again or logged) and machine ID, choose idle
+minutes (default **10**), and tick the box. Persona watches generate /
+chat / edit / Sculpt activity — including job *completion*, so a long
+render is never followed by an instant pause — and when Remote is
+selected, the idle time is exceeded, and no job is running, it pauses
+the instance through the JarvisLabs API: compute billing stops, files
+under `/home` persist, storage still bills a little. The header shows
+a **Remote GPU paused — Resume** indicator and a toast confirms the
+pause; **Resume** (header or Admin) wakes the box and polls until it
+reports Running, saving the new machine ID if JarvisLabs changes it.
+Manual **Pause GPU now** and **Check GPU status** buttons sit beside
+it, and failures (bad key, wrong machine ID, network) are plain
+messages with a 5-minute retry, never silent. Honest limits: waking
+takes a minute or two and models reload; your SSH/https tunnel to
+ComfyUI may need restarting after a resume; and auto-pause only knows
+about activity inside Persona, so work done directly on the box does
+not reset the idle timer.
 The **remote balance tracker** in Admin goes one step further: type in
 your current provider balance (and your storage cost per month, $7 by
 default) and press **Set balance**, and the studio shows an **estimated
@@ -474,14 +495,51 @@ Characters/Edit.
   and elapsed timer, flipping to the finished image as each completes.
 - Version at the very bottom of the left panel.
 
-#### The gallery (right side of Generate, Edit, and Upload)
+#### Gallery — the asset library (its own tab)
 
-- **Tabs:** Gallery (newest 48 finished), Originals (pre-refine
-  originals), Archive (everything older, paged), Favorites (starred),
-  Modified (refine/detail/upscale/edit outputs, with Auto/Manual
-  sub-tabs), Uploads (imported images), Blended (two-reference
-  creations). Tabs are views, not folders — nothing moves or deletes,
-  and SFW filtering applies to all of them.
+- **Row 1 tabs:** Gallery (newest 48 finished), Originals (grouped
+  pass chains — one card per image with a badge like
+  "3 passes grouped: original → auto-refine → detail"; the finished
+  keeper lives in Gallery), Archive, Modified (Auto/Manual sub-tabs),
+  Blended. **Row 2 tabs:** **LoRAs** (per-character training set),
+  **Wardrobe**, **Settings**, **Poses**, **Faces**, ★ Favorites,
+  Uploads. Asset bundles belong to the character picked on the left;
+  tick images in any tab and Add selected to a bundle, or Remove from
+  inside the bundle. Nothing is deleted by bundle add/remove, and SFW
+  filtering applies everywhere.
+- **Use this …:** Wardrobe sends the outfit to Generate's wardrobe
+  reference lock; Settings biases the environment (and copies scene
+  text when saved); Poses locks generation to the image's extracted
+  OpenPose skeleton (**Extract skeleton** needs the ComfyUI
+  controlnet_aux preprocessor on the engine — plain message if
+  missing; built-in presets/custom skeletons still work); Faces
+  biases facial expression (softer than pose lock). Locks stack:
+  identity/LoRA + wardrobe + setting + pose + face.
+- **Character LoRA:** the LoRAs tab is her training set (count +
+  variety guidance; 5 can start, 10–15 varied images train better).
+  **Train LoRA** is Remote-only — Persona packages images, captions,
+  and config for the rented box and marks the job queued; run the
+  trainer there (ai-toolkit/kohya), then **Upload LoRA .safetensors**
+  and it becomes her next version. Versions/status/trigger/model
+  family are stored per character, one active version, and travel in
+  her bundle under `lora/` with asset images under `assets/<kind>/`.
+  In Generate, **Use character LoRA** + strength applies the active
+  version (trigger word added); ComfyUI must see the same filename in
+  its `models/loras` folder. Same LoRA in SFW and adult mode is the
+  same person — no model swapping, no identity seam.
+- **General mode:** the **General mode** checkbox directly under the
+  scene/prompt field turns Generate into a free prompt — cars,
+  robots, cats, anything. No character description, identity, LoRA,
+  wardrobe, or face reference is forced; pose lock and a Settings
+  reference still work if picked; SFW/adult rules still apply.
+  Results land in Gallery unassigned and can be assigned later.
+  Uncheck for Character mode, unchanged.
+- **Duplicates fixed:** refine/detail/upscale/edit passes no longer
+  inherit the source image's "original"/favorite/imported flags
+  (that inheritance put the polished pass in Originals beside its own
+  source — the same picture twice). Exact duplicate records merge on
+  load (files never deleted), content hashes are recorded, filenames
+  are unique, and auto-pass intermediates group under their keeper.
 - **Each image:** star to favorite (top-left), SFW/NSFW pill
   (top-right), click for a full-size lightbox with arrow-key browsing,
   and a caption with dimensions, generation time, seed, and how it was
@@ -943,6 +1001,62 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.20.9 — 2026-12-21
+- **What/how (NUCLEAR reference mode, same version):** Sculpt reference sets now default to Nuclear mode (toggle + extra auto-retries 0–3, default 2): every instruction weighted 1.4–1.6, exhaustive weighted negatives naming every known rebellion (dancing, tongue out, bamboo, archways, holding a camera, arms crossed, purple outfit…), backdrop/outfit/pose locked in text, pose-lock skeleton strength **1.0 across the full sampling range**, CFG 5.0 for obedience (identity 75% + Max unchanged). Each shot auto-retries with fresh seeds when a backdrop/framing compliance heuristic (edge uniformity + warm-ivory closeness + aspect, no vision model) scores it non-compliant, keeps the best candidate, early-stops when compliant; losers stay in the gallery, attempts/scores recorded in the manifest. **Why:** Chris asked to go nuclear — zero wiggle room. **Honest limit:** narrows disobedience to near zero, cannot make it impossible on a biased checkpoint; per-shot Redo (also nuclear) remains.
+- **What/how (Gallery asset library + LoRA + General mode, same
+  version):** Generate and Gallery are separate tabs (Generate right
+  side = progress/candidates; Gallery = asset library). Gallery row 2:
+  LoRAs | Wardrobe | Settings | Poses | Faces | ★ Favorites | Uploads,
+  per-character bundles with multi-select add/remove. LoRAs tab =
+  training set with count/variety guidance; Train is Remote-only and
+  packages dataset+captions+config for the rented box (queued status,
+  honest trainer boundary); upload .safetensors as versioned LoRA
+  (trigger/family/status/active stored per character); bundle export/
+  import carries `lora/` versions + `assets/<kind>/` images with SFW
+  enforcement. Generate **Use character LoRA** + strength stacks with
+  identity/wardrobe/setting/face references and pose ControlNet in
+  one workflow. Wardrobe/Settings/Faces wire to IPAdapter references;
+  Poses extract skeletons via controlnet_aux when present, plain
+  fallback otherwise. **General mode** checkbox under the scene field:
+  free prompt, nothing character-forced, pose/setting optional,
+  SFW/adult rules apply, results unassigned.
+- **What/how (duplicate fix):** root cause was pass copies inheriting
+  `collection="original"`/favorite/imported/blend flags via dict copy,
+  so polished passes appeared in Originals beside their source.
+  Passes now start clean with parent/root/pass labels; exact duplicate
+  records merge safely on load (no file deletion), content hashes
+  recorded, unique filenames, Originals shows one grouped card per
+  chain with pass badge, and other tabs exclude auto intermediates.
+- **Why:** Chris's design — Gallery as asset library, director's-kit
+  reference bundles, LoRA identity that travels with the character,
+  and Originals that stop showing the same image twice.
+- **Honest limits:** no real ComfyUI/trainer here — first LoRA
+  generation, skeleton extraction, and remote training run are the
+  true tests; ComfyUI must see the LoRA filename in models/loras;
+  expression transfer is a bias, not a copy.
+- **What/how:** JarvisLabs idle auto-pause watchdog. Admin settings
+  (API key in `config.json` only, never returned/logged; machine ID;
+  idle minutes default 10; enable toggle), activity tracking across
+  generate/chat/edit/Sculpt including job completion, background
+  thread checks every 15 seconds, and — only while Remote is selected,
+  idle time exceeded, and nothing is running — a JarvisLabs API pause
+  (Bearer key, per-region backend, template lifecycle endpoint,
+  following the official SDK contract at docs.jarvislabs.ai/sdk;
+  stdlib-only, no new dependency). Status line + toast on pause,
+  header **Remote GPU paused — Resume** indicator, Resume button in
+  Admin that resumes via the API and polls until Running (saving a
+  changed machine ID), manual Pause now / Check status, plain errors
+  with 5-minute retry backoff, and the cost ticker/balance ledger
+  stop accruing GPU cost while paused and restart on resume.
+- **Why:** Chris has to leave for work often and is certain he will
+  forget to pause a rented GPU manually; at A100-80GB rates one
+  forgotten evening costs more than a session. Ten idle minutes caps
+  forgetfulness at roughly a quarter.
+- **Honest limits:** first real pause/resume happens on Chris's rented
+  box (mocked API in tests here); wake takes a minute or two, models
+  reload, the ComfyUI tunnel may need a restart after resume, storage
+  still bills while paused, and only Persona activity resets the timer.
 
 ### v0.20.8 — 2026-12-20
 - **What/how (Generate pose picker + wardrobe lock, same
