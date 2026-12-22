@@ -19,7 +19,7 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.21.0**
+> **Version described: 0.21.1**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -55,10 +55,12 @@ every model.
 
 ## The screen at a glance
 
-The header shows the Persona logo (half human face, half wireframe
-mask in bright gold on pure black — reworked 2026-12-20 so it
-stands out at tiny tab sizes) left of the name; the same mark is
-the browser favicon. Eight tabs across the top left: **Characters**, **Chat**, **Generate**,
+The header shows the Persona logo — the Omnius family mark (gold
+hypercube frame and blazing red eye, constant across every Omnius
+project, with Persona's half-mask glyph in gold; rolled in
+2026-12-22) left of the name; the same mark is the browser
+favicon at every size. In SFW mode the header, tab title, footer,
+and logo alt text all read simply "Persona". Eight tabs across the top left: **Characters**, **Chat**, **Generate**,
 **Gallery**, **Sculpt**, **Edit**, **Upload**, and **Admin**. Generate
 makes images (progress on the right); Gallery is the separate asset
 library where keepers are curated into per-character bundles. Controls live on the left; the big area on
@@ -1075,6 +1077,29 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.21.1 — 2026-12-22
+- **What/how (Omnius family brand):** Persona adopts the new
+  Omnius family identity — gold hypercube frame + blazing red eye
+  (the parent mark Chris chose 2026-12-22, bigger-eye standard)
+  with Persona's half-mask glyph in gold. Header logo and the
+  full favicon set regenerated from the brand pack: favicon
+  16/32 PNG, multi-size ICO, Apple touch 180, 192/512 PNG, plus
+  embedded data-URI fallbacks so the mark survives updates from
+  older updaters. **Why:** one family, one frame — Persona,
+  Freeport, Gather, Beatstorm, Emberstorm, and Kaethera share
+  the hypercube and eye, each with its own glyph and accent, so
+  the tab bar reads as one universe. SFW mode stays discreet:
+  header, tab title, footer, and logo alt text read "Persona".
+  README opens with the centered Omnius brand banner
+  (`assets/banner-github-social.png`, 1280x640, alt "Omnius —
+  Open tools. Owned by you."), chosen over
+  `lockup-persona.png` because the lockup's off-white PERSONA
+  wordmark disappears on GitHub's light theme while the banner's
+  black background reads in both themes; the same file is the
+  repo social-preview image (manual Settings upload). The banner
+  is in the updater allowlist and the release zip.
+- **Held, not pushed** at build time (v0.21.0 publish pending).
 
 ### v0.21.0 — 2026-12-22
 - **What/how (Clean Model Pipeline):** Sculpt gains **Build clean

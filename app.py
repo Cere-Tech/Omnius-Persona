@@ -42,7 +42,7 @@ KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.21.0"
+VERSION = "0.21.1"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -53,7 +53,8 @@ UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "REQUIREMENTS.md", "LICE
                "static/icon-192.png", "static/icon-512.png",
                "examples/maia/maia-cafe.webp", "examples/maia/maia-forest.webp",
                "examples/maia/maia-library.webp", "examples/maia/maia-city-rain.webp",
-               "examples/maia/maia-notes.md", "examples/maia/maia.character.zip"}
+               "examples/maia/maia-notes.md", "examples/maia/maia.character.zip",
+               "assets/banner-github-social.png"}
 
 DEFAULT_CONFIG = {
     "comfy_url": "http://127.0.0.1:8188",

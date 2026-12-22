@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner-github-social.png" alt="Omnius — Open tools. Owned by you." width="880">
+</p>
+
 # Omnius Persona — own your characters
 
 Omnius Persona is a private, local-first character studio built to run
@@ -184,6 +188,22 @@ Optional packs (pose lock, detailer, identity, upscaler, external
 Nothing optional is downloaded silently, ever.
 
 ## Version history (newest first)
+
+## Version 0.21.1 Omnius family brand
+
+Persona wears the new Omnius family mark: gold hypercube frame +
+blazing red eye (constant across all Omnius projects) with
+Persona's half-mask glyph in gold. Header logo and full favicon
+set (16/32 PNG, multi-size ICO, Apple touch 180, 192/512 PNG,
+embedded fallbacks) regenerated from the brand pack. SFW mode
+stays discreet — header, tab title, footer, and logo alt text
+read simply "Persona". The README opens with the centered Omnius
+brand banner (`assets/banner-github-social.png`, alt text
+"Omnius — Open tools. Owned by you."), chosen over the Persona
+lockup because its black background stays legible in both GitHub
+light and dark themes. Proof: badge **v0.21.1**, new gold
+hypercube-and-eye mark in the header and browser tab, brand
+banner at the top of the README.
 
 ## Version 0.21.0 Clean Model Pipeline + requirements transparency
 
