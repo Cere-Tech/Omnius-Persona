@@ -166,7 +166,48 @@ speed kills the fun.
 3. Add chat (local small quantized LLM or hosted API), then voice, then
    video — in that order, per the research reports in the parent folder.
 
+## Requirements at a glance (full detail: REQUIREMENTS.md)
+
+Persona itself is tiny: stdlib Python 3, no pip installs, ~2 MB.
+Everything heavy is an optional engine you choose:
+
+| Tier | What it adds | Hardware |
+|---|---|---|
+| Dashboard only | Characters, Gallery, Chat UI, bundles, Clean Model Pipeline | Any computer, CPU, ~100 MB disk + your images |
+| Local images | SDXL generation (e.g. Lustify) via ComfyUI | NVIDIA GPU 6 GB VRAM+, 16 GB RAM, ~15 GB disk with models |
+| Local chat | Character chat via Ollama-compatible endpoint | CPU works; 4–8 GB VRAM comfortable, 2–5 GB model |
+| Remote 24 GB | Bigger image models, LoRA training, video experiments | Rented GPU, pay per hour, auto-pause built in |
+| Remote A100 40/80 GB | Everything resident at once: image + identity + chat + voice + 3D | Rented GPU, higher hourly, storage bills while paused |
+
+Optional packs (pose lock, detailer, identity, upscaler, external
+3D engines) are listed with sizes and licenses in REQUIREMENTS.md.
+Nothing optional is downloaded silently, ever.
+
 ## Version history (newest first)
+
+## Version 0.21.0 Clean Model Pipeline + requirements transparency
+
+**Clean Model Pipeline (Sculpt):** one **Build clean model** button
+runs Reference set → Body fit → Face fit → Hair groom → Garments →
+Rig/expressions → Export with stage cards, progress, and Cancel.
+Built-in parametric engine (Persona's own MIT stdlib code, CPU):
+proportions from her presets, head with portrait texture projection,
+procedural hair guide curves baked to hair cards, garment shell,
+13-joint skin, blink/jaw/smile/viseme morphs, binary GLB writer.
+Output registers in her Sculpt model list; `recipe.json` +
+`LICENSES.md` sit beside it and travel in her portable bundle under
+`model/`. Optional external clean engines (Anny, GNM, SkinTokens,
+TRELLIS.2) are detected and reported with licenses in Sculpt, never
+bundled — the fallback builds with none installed. No SAFE-Hair /
+FLAME / SMPL restricted assets. Honest limit: parametric blockout
+v1, not a photoreal scan. Proof: badge **v0.21.0**, Sculpt →
+"Clean Model Pipeline" → Build clean model → stage cards fill →
+model appears in her list and opens in the viewer.
+
+**Requirements:** see [REQUIREMENTS.md](REQUIREMENTS.md) — what runs
+locally vs on rented hardware, per-feature disk/RAM/VRAM, and every
+optional pack with size, license, and required-or-optional, stated
+up front.
 
 ## Version 0.20.10 Sculpt viewer textures fixed + assemble best-of + robust cancel + legal footer
 

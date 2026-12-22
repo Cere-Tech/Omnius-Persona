@@ -19,13 +19,13 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.20.10**
+> **Version described: 0.21.0**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
 > manual update zips are recognized by the version inside them) — so downloads from different days can always
 > be told apart.
-> **Last updated: 2026-12-21**
+> **Last updated: 2026-12-22**
 
 ## License
 
@@ -860,6 +860,45 @@ viewer shaded only flat base color; Humanoit materials carry a
 white factor plus a texture, so skin rendered blank — fixed
 v0.20.10.)
 
+## Clean Model Pipeline (v0.21.0) — license-clean 3D, one button
+
+**What it is:** in Sculpt, **Build clean model** runs seven stages —
+Reference set → Body fit → Face fit → Hair groom → Garments →
+Rig/expressions → Export — with stage cards, progress, and Cancel.
+The built-in engine is Persona's own parametric code (MIT, stdlib
+only, CPU): proportions from her presets (body type, cup size, skin
+tone), head mesh with portrait texture projection (SFW PNG/JPG
+portrait embeds; WebP portrait = honest placeholder), procedural
+hair guide curves (length/part/waves/color from hair presets,
+adjustable) baked into hair-card geometry, fitted top + leggings
+garment shell, a 13-joint skin, and blink/jawOpen/smile/aa/ih/ou
+expression morphs. Output is a binary **.glb** (body/head/garments/
+hair materials) registered in her Sculpt model list and viewable in
+the built-in viewer, plus **recipe.json** (editable source of truth,
+guide curves included) and **LICENSES.md**, stored under
+`data/clean_models/<character>/<build>/` and carried in her portable
+bundle under `model/` (export and import both restore it).
+
+**Why:** every learned photo-to-hair/face/body model found carries
+noncommercial dataset ancestry or field-of-use bans (SAFE-Hair,
+FLAME, SMPL — see the clean-stack research). Persona refuses to lock
+a character's body into someone else's license. Optional external
+clean engines — NAVER **Anny** (Apache-2.0/CC0, body), Google **GNM**
+(Apache-2.0, face), **SkinTokens/UniRig** (MIT, rig), **TRELLIS.2**
+(MIT, garments/props) — are detected and shown with license and
+status in Sculpt; they are **never bundled**, and without them the
+built-in fallback still builds locally. Honest limit: v1 is a
+parametric blockout, not a photoreal scan; external-engine adapters
+and silhouette fitting are the next layers on the same recipe.
+
+**Requirements transparency:** `REQUIREMENTS.md` states plainly
+what runs where — the Persona app itself is tiny stdlib Python;
+local tiers (dashboard only, SDXL image generation, chat model,
+clean pipeline on CPU, optional engine downloads with sizes) vs
+remote tiers (24 GB / A100 40 GB / A100 80 GB, storage, typical
+costs), and an optional-packs table with size, license, and
+required-or-optional per feature. No surprises after download.
+
 **Assemble best-of reference set (v0.20.10).** When several sets
 each got different shots right, Sculpt's **Assemble best-of
 reference set** pieces one working set together: per shot slot
@@ -1036,6 +1075,29 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.21.0 — 2026-12-22
+- **What/how (Clean Model Pipeline):** Sculpt gains **Build clean
+  model**: seven stage cards (Reference set, Body fit, Face fit,
+  Hair groom, Garments, Rig/expressions, Export), progress + Cancel,
+  built-in parametric engine in stdlib Python (proportions from
+  presets, procedural hair cards from guide curves, garment shell,
+  13-joint skin, expression morphs, binary GLB writer). Builds land
+  in her Sculpt model list + `data/clean_models/`, with recipe.json
+  + LICENSES.md, and travel in portable bundles under `model/`
+  (import restores them). External clean engines (Anny/GNM/
+  SkinTokens/TRELLIS.2) are detected/reported with licenses, never
+  bundled; built-in fallback works with none installed. **Why:**
+  Chris refused SAFE-Hair's noncommercial terms encumbering a whole
+  character and asked for the clean multi-tool pipeline in one
+  place under Sculpt. Honest limit: parametric blockout v1, portrait
+  texture projection placeholder, adapters next.
+- **What/how (requirements transparency):** new `REQUIREMENTS.md`
+  + README/FEATURES sections: Persona app itself tiny stdlib; local
+  tiers vs remote tiers; optional packs table (size/license/
+  required-or-optional); disk/RAM/VRAM per feature. **Why:** Chris
+  asked for transparent local-vs-remote requirements in the GitHub
+  info so nobody downloads blind.
 
 ### v0.20.10 — 2026-12-21
 - **What/how (legal footer, same version):** a small footer under

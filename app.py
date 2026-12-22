@@ -42,12 +42,12 @@ KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.20.10"
+VERSION = "0.21.0"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
 # Single-user for now; do not add accounts until that feature is chosen.
-UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat", "install_pose_lock.bat",
+UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "REQUIREMENTS.md", "LICENSE", "start_prototype.bat", "start_comfyui_lowvram.bat", "install_detailer.bat", "install_pose_lock.bat",
                "static/index.html", "static/favicon.ico", "static/favicon-16.png",
                "static/favicon-32.png", "static/apple-touch-icon.png",
                "static/icon-192.png", "static/icon-512.png",
@@ -1902,6 +1902,525 @@ def import_model(char_id, blob, filename, rating):
         save_models_meta(char_id, items)
     return meta
 
+# --- Clean Model Pipeline (v0.21.0): license-clean 3D in Sculpt ---
+# One button, seven stages. Built-in parametric fallback is Persona's
+# own stdlib code (MIT): proportions from presets, procedural hair
+# cards, binary GLB writer, simple skin + expression morphs.
+# External clean engines (Anny/GNM/SkinTokens/TRELLIS.2) are detected
+# and reported honestly; they are NEVER bundled (own licenses/notices).
+import math as _math
+CLEAN_MODELS = DATA / "clean_models"
+CLEAN_STAGES = [
+    ("reference", "Reference set", "Front/side/back/face views + portrait"),
+    ("body", "Body fit", "Parametric proportions from her presets"),
+    ("face", "Face fit", "Head mesh + portrait texture projection"),
+    ("hair", "Hair groom", "Procedural guide curves -> hair cards"),
+    ("garments", "Garments", "Fitted top + leggings shell from recipe"),
+    ("rig", "Rig / expressions", "Skin joints + blink/jaw/smile/viseme morphs"),
+    ("export", "Export", "GLB + recipe.json + license manifest"),
+]
+CLEAN_ENGINES = [
+    ("anny", "NAVER Anny", "Apache-2.0 code / CC0 assets", "body",
+     ["anny", "anny-fit"], "clean_anny_path"),
+    ("gnm", "Google GNM Head", "Apache-2.0 code + weights", "face",
+     ["gnm", "gnm-predict"], "clean_gnm_path"),
+    ("skintokens", "SkinTokens / UniRig", "MIT code + weights", "rig",
+     ["skintokens", "unirig"], "clean_rig_path"),
+    ("trellis", "TRELLIS.2", "MIT code + weights (gated deps)", "garments",
+     ["trellis", "trellis2"], "clean_trellis_path"),
+]
+clean_state = {"running": False, "character_id": None, "build_id": None,
+               "stages": [], "percent": 0, "message": "", "error": None,
+               "result": None, "cancel_requested": False}
+clean_lock = threading.Lock()
+
+def clean_engines_payload():
+    out = []
+    for key, name, lic, stage, cmds, cfg_key in CLEAN_ENGINES:
+        configured = str(CONFIG.get(cfg_key) or "").strip()
+        found = configured if configured and Path(configured).exists() else None
+        if not found:
+            for c in cmds:
+                found = shutil.which(c)
+                if found:
+                    break
+        out.append({"id": key, "name": name, "license": lic, "stage": stage,
+                    "status": "available" if found else "not configured",
+                    "path": found, "bundled": False,
+                    "note": ("Detected on this computer; Persona will prefer "
+                             "it for this stage when its adapter lands."
+                             if found else
+                             "Optional external engine, not bundled. "
+                             "Built-in parametric fallback is used.")})
+    return out
+
+def _preset_text(char, key):
+    v = (char.get("presets") or {}).get(key)
+    if isinstance(v, dict):
+        return str(v.get("choice") or v.get("value") or v.get("prompt") or "")
+    return str(v or "")
+
+def clean_recipe(char, options=None):
+    options = options if isinstance(options, dict) else {}
+    body = _preset_text(char, "bodyType").lower()
+    cup = _preset_text(char, "cupSize").lower()
+    hair_style = _preset_text(char, "hairStyle").lower()
+    hair_color = _preset_text(char, "hairColor").lower()
+    skin = _preset_text(char, "skinTone").lower()
+    width = {"slim": .88, "athletic": .97, "voluptuous": 1.12,
+             "curvy": 1.10, "muscular": 1.05}.get(
+        next((k for k in ("slim","athletic","voluptuous","curvy","muscular")
+              if k in body), ""), 1.0)
+    bust = .10
+    for k, v in (("flat",.02),("a cup",.05),("b cup",.08),("c cup",.11),
+                 ("d cup",.14),("dd",.17),("f cup",.20),("g cup",.23)):
+        if k in cup:
+            bust = v
+    length = .62
+    for k, v in (("pixie",.10),("short",.18),("bun",.28),("ponytail",.48),
+                 ("braid",.55),("long",.66),("wavy",.58),("bangs",.52)):
+        if k in hair_style:
+            length = v
+    waves = .55 if "wavy" in hair_style else (.25 if "braid" in hair_style else .12)
+    part = "center"
+    hair_rgb = [.30,.18,.10]
+    for k, v in (("black",[.05,.04,.04]),("dark brown",[.16,.09,.05]),
+                 ("auburn",[.42,.16,.07]),("red",[.55,.14,.05]),
+                 ("platinum",[.92,.88,.78]),("blonde",[.78,.62,.34]),
+                 ("grey",[.62,.62,.62]),("gray",[.62,.62,.62]),
+                 ("white",[.94,.94,.94]),("pink",[.92,.48,.66]),
+                 ("blue",[.16,.34,.78]),("purple",[.46,.24,.72]),
+                 ("brown",[.34,.20,.11])):
+        if k in hair_color:
+            hair_rgb = v; break
+    skin_rgb = [.92,.72,.58]
+    for k, v in (("very fair",[.97,.84,.72]),("fair",[.95,.78,.64]),
+                 ("olive",[.82,.64,.46]),("medium",[.78,.56,.40]),
+                 ("golden",[.68,.46,.30]),("deep",[.48,.30,.20]),
+                 ("ebony",[.36,.22,.15]),("brown",[.62,.42,.28])):
+        if k in skin:
+            skin_rgb = v; break
+    def clamp(v, lo, hi):
+        try: return max(lo, min(hi, float(v)))
+        except Exception: return lo
+    return {
+        "format": "omnius-clean-model-recipe", "format_version": 1,
+        "character_name": char.get("name"), "age": char.get("age"),
+        "body": {"height_m": clamp(options.get("height_m", 1.68), 1.35, 2.05),
+                 "width_scale": round(clamp(options.get("width_scale", width), .7, 1.4), 3),
+                 "bust_depth_m": round(clamp(options.get("bust_depth_m", bust), 0, .35), 3),
+                 "source_presets": {k: _preset_text(char, k) for k in
+                                    ("bodyType","cupSize","skinTone")}},
+        "face": {"skin_rgb": skin_rgb, "texture_projection": "portrait-placeholder",
+                 "source_presets": {k: _preset_text(char, k) for k in
+                                    ("eyeColor","ethnicity")}},
+        "hair": {"length_m": round(clamp(options.get("hair_length_m", length), .05, 1.1), 3),
+                 "part": str(options.get("hair_part") or part)[:20],
+                 "waves": round(clamp(options.get("hair_waves", waves), 0, 1), 3),
+                 "color_rgb": hair_rgb, "cards": 72,
+                 "source_presets": {k: _preset_text(char, k) for k in
+                                    ("hairStyle","hairColor")}},
+        "garments": {"top": "fitted long-sleeve top", "bottom": "full-length leggings",
+                     "color_rgb": [.16,.16,.18]},
+        "rig": {"joints": ["hips","spine","chest","neck","head",
+                           "upper_arm_l","forearm_l","upper_arm_r","forearm_r",
+                           "thigh_l","shin_l","thigh_r","shin_r"],
+                "expressions": ["blink","jawOpen","smile","aa","ih","ou"]},
+        "engines": clean_engines_payload(),
+        "provenance": "Built-in Persona parametric fallback (own MIT code). "
+                      "No SAFE-Hair/FLAME/SMPL/Humanoit restricted assets.",
+    }
+
+class _Mesh:
+    def __init__(self, name, material, joint=0):
+        self.name, self.material, self.joint = name, material, joint
+        self.pos, self.norm, self.uv, self.idx, self.joints = [], [], [], [], []
+        self.morphs = {}
+    def vert(self, p, n, uv=(0,0), joint=None):
+        self.pos.append(p); self.norm.append(n); self.uv.append(uv)
+        self.joints.append(self.joint if joint is None else joint)
+        return len(self.pos) - 1
+    def tri(self, a, b, c):
+        self.idx.extend((a, b, c))
+    def quad(self, a, b, c, d):
+        self.tri(a, b, c); self.tri(a, c, d)
+
+def _norm(v):
+    l = _math.sqrt(sum(x*x for x in v)) or 1.0
+    return tuple(x/l for x in v)
+
+def _lathe(mesh, profile, segments=28, joint=0, uv_scale=1.0):
+    rings = []
+    for pi, (y, rx, rz, cz) in enumerate(profile):
+        ring = []
+        for s in range(segments + 1):
+            a = 2*_math.pi*s/segments
+            x, z = rx*_math.sin(a), cz + rz*_math.cos(a)
+            ring.append(mesh.vert((x, y, z), _norm((x/max(rx,.001), .15,
+                                  (z-cz)/max(rz,.001))),
+                                  (s/segments*uv_scale, pi/max(1,len(profile)-1)),
+                                  joint=joint))
+        rings.append(ring)
+    for r in range(len(rings)-1):
+        for s in range(segments):
+            mesh.quad(rings[r][s], rings[r][s+1], rings[r+1][s+1], rings[r+1][s])
+    return rings
+
+def _capsule(mesh, p0, p1, r0, r1, joint, segments=14):
+    axis = _norm(tuple(p1[i]-p0[i] for i in range(3)))
+    helper = (0,0,1) if abs(axis[2]) < .8 else (1,0,0)
+    u = _norm((axis[1]*helper[2]-axis[2]*helper[1],
+               axis[2]*helper[0]-axis[0]*helper[2],
+               axis[0]*helper[1]-axis[1]*helper[0]))
+    v = (axis[1]*u[2]-axis[2]*u[1], axis[2]*u[0]-axis[0]*u[2],
+         axis[0]*u[1]-axis[1]*u[0])
+    rings = []
+    for t, r in ((0,r0),(.5,(r0+r1)/2),(1,r1)):
+        c = tuple(p0[i]+(p1[i]-p0[i])*t for i in range(3)); ring=[]
+        for s in range(segments+1):
+            a=2*_math.pi*s/segments
+            d=tuple(u[i]*_math.cos(a)+v[i]*_math.sin(a) for i in range(3))
+            ring.append(mesh.vert(tuple(c[i]+d[i]*r for i in range(3)), d,
+                                  (s/segments,t), joint=joint))
+        rings.append(ring)
+    for r in range(2):
+        for s in range(segments):
+            mesh.quad(rings[r][s],rings[r][s+1],rings[r+1][s+1],rings[r+1][s])
+
+def _build_meshes(recipe):
+    h = recipe["body"]["height_m"]; w = recipe["body"]["width_scale"]
+    bust = recipe["body"]["bust_depth_m"]; s = h/1.68
+    skin = _Mesh("Body", 0, 0)
+    # Torso/hips lathe (front is +Z), bust pushes chest profile forward.
+    _lathe(skin, [
+        (.78*s,.145*w,.105*w,0),(.88*s,.165*w,.120*w,0),
+        (.98*s,.135*w,.095*w,0),(1.10*s,.125*w,.088*w,.005),
+        (1.24*s,.150*w,.105*w+bust*.55,bust*.35),
+        (1.36*s,.145*w,.095*w,.005),(1.45*s,.105*w,.075*w,0),
+        (1.50*s,.055,.050,0)], joint=1)
+    # Legs + arms (A-pose-ish, slight angle), feet.
+    for side, sign in (("l",-1),("r",1)):
+        jl = 9 if side=="l" else 11; js = 10 if side=="l" else 12
+        _capsule(skin,(sign*.085*w,.86*s,0),(sign*.095*w,.46*s,.005),.075*w,.052*w,jl)
+        _capsule(skin,(sign*.095*w,.46*s,.005),(sign*.10*w,.07*s,0),.050*w,.034*w,js)
+        _capsule(skin,(sign*.10*w,.055*s,-.02),(sign*.10*w,.035*s,.13*s),.036,.030,js)
+        ja = 5 if side=="l" else 7; jf = 6 if side=="l" else 8
+        _capsule(skin,(sign*.155*w,1.42*s,0),(sign*.30*s,1.16*s,.01),.052*w,.042*w,ja)
+        _capsule(skin,(sign*.30*s,1.16*s,.01),(sign*.40*s,.92*s,.03),.040*w,.030*w,jf)
+        _capsule(skin,(sign*.40*s,.92*s,.03),(sign*.43*s,.80*s,.045),.028,.020,jf)
+    head = _Mesh("Head", 1, 4)
+    # Head sphere-ish lathe with jaw taper; UV wraps portrait texture.
+    prof=[]
+    for i in range(13):
+        t=i/12; y=(1.50+.24*t)*s
+        r=_math.sin(_math.pi*(.08+.84*t))
+        jaw=.72+.28*min(1,t*2.2)
+        prof.append((y,.088*r*jaw,.098*r,.004))
+    _lathe(head, prof, segments=32, joint=4)
+    # Nose hint.
+    _capsule(head,(0,1.625*s,.088),(0,1.60*s,.112),.016,.011,4,segments=10)
+    # Expression morphs: deltas by region (honest parametric shapes).
+    for name in recipe["rig"]["expressions"]:
+        deltas=[]
+        for (x,y,z) in head.pos:
+            d=[0.0,0.0,0.0]
+            if name=="jawOpen" and y<1.58*s and z>0: d[1]=-.025*s
+            elif name=="aa" and 1.55*s<y<1.60*s and abs(x)<.035 and z>.05:
+                d[1]=-.018*s; d[2]=.006
+            elif name=="ih" and 1.55*s<y<1.60*s and z>.05: d[0]=x*.25
+            elif name=="ou" and 1.55*s<y<1.60*s and abs(x)<.04 and z>.05:
+                d[0]=-x*.35; d[2]=.014
+            elif name=="smile" and 1.54*s<y<1.61*s and z>.04:
+                d[1]=.012*s*min(1,abs(x)/.05); d[0]=x*.12
+            elif name=="blink" and 1.65*s<y<1.70*s and z>.05: d[1]=-.010*s
+            deltas.append(tuple(d))
+        head.morphs[name]=deltas
+    garment = _Mesh("Garments", 2, 1)
+    _lathe(garment, [
+        (.80*s,.152*w,.112*w,0),(.90*s,.172*w,.127*w,0),
+        (1.00*s,.143*w,.102*w,0),(1.12*s,.133*w,.096*w,.006),
+        (1.25*s,.158*w,.113*w+bust*.55,bust*.35),
+        (1.37*s,.153*w,.102*w,.005),(1.46*s,.112*w,.082*w,0)], joint=1)
+    for sign in (-1,1):
+        _capsule(garment,(sign*.088*w,.88*s,0),(sign*.098*w,.46*s,.005),.082*w,.058*w,9 if sign<0 else 11)
+        _capsule(garment,(sign*.098*w,.46*s,.005),(sign*.103*w,.10*s,0),.056*w,.040*w,10 if sign<0 else 12)
+        _capsule(garment,(sign*.16*w,1.42*s,0),(sign*.30*s,1.16*s,.01),.058*w,.047*w,5 if sign<0 else 7)
+        _capsule(garment,(sign*.30*s,1.16*s,.01),(sign*.40*s,.94*s,.03),.045*w,.035*w,6 if sign<0 else 8)
+    hair = _Mesh("HairCards", 3, 4)
+    length=recipe["hair"]["length_m"]; waves=recipe["hair"]["waves"]
+    cards=int(recipe["hair"].get("cards") or 72); guides=[]
+    for ci in range(cards):
+        # Distribute around scalp, denser at back/sides; skip face centre.
+        a=(ci/cards)*2*_math.pi
+        if abs(_math.sin(a))<.28 and _math.cos(a)>0 and ci%3:
+            continue
+        sx=.092*_math.sin(a); sz=.100*_math.cos(a)+.002; sy=1.70*s
+        side_len=length*(0.82+0.28*abs(_math.sin(a))) if _math.cos(a)>0 else length
+        if recipe["hair"]["part"]=="center" and _math.cos(a)>0:
+            sx += .018*(1 if sx>=0 else -1)
+        pts=[]; segs=7; prev=None
+        for si in range(segs+1):
+            t=si/segs
+            wave=_math.sin(t*9+ci*1.7)*.018*waves
+            x=sx*(1+.22*t)+wave*_math.cos(a)
+            z=sz*(1+.16*t)-.035*t*(1 if _math.cos(a)<0 else .25)+wave*_math.sin(a)
+            y=sy-side_len*t
+            width=.020*(1-.55*t)
+            tx,tz=_math.cos(a),-_math.sin(a)
+            left=hair.vert((x-tx*width,y,z-tz*width),_norm((sx,.25,sz)),
+                           (0,t),joint=4)
+            right=hair.vert((x+tx*width,y,z+tz*width),_norm((sx,.25,sz)),
+                            (1,t),joint=4)
+            if prev: hair.quad(prev[0],prev[1],right,left)
+            prev=(left,right); pts.append([round(x,4),round(y,4),round(z,4)])
+        guides.append(pts)
+    # Scalp cap so roots never show bald gaps.
+    _lathe(hair,[(1.66*s,.094,.104,.002),(1.72*s,.090,.100,.002),
+                 (1.78*s,.062,.070,.002),(1.815*s,.018,.020,.002)],
+           segments=28,joint=4)
+    return [skin, head, garment, hair], guides
+
+def _glb_bytes(meshes, recipe, face_image=None):
+    # face_image: (bytes, mime) or None
+    bin_parts=[]; views=[]; accessors=[]; offset=0
+    def add_view(data, target=None):
+        nonlocal offset
+        pad=(4-len(data)%4)%4; data=data+b"\x00"*pad
+        views.append({"buffer":0,"byteOffset":offset,"byteLength":len(data),
+                      **({"target":target} if target else {})})
+        bin_parts.append(data); offset+=len(data); return len(views)-1
+    def add_accessor(data, comp, typ, count, target=None, minmax=None):
+        view=add_view(data,target)
+        acc={"bufferView":view,"componentType":comp,"type":typ,"count":count}
+        if minmax: acc["min"],acc["max"]=minmax
+        accessors.append(acc); return len(accessors)-1
+    gltf_meshes=[]; nodes=[]
+    joint_names=recipe["rig"]["joints"]
+    joint_pos={"hips":(0,.88,0),"spine":(0,1.08,0),"chest":(0,1.32,0),
+               "neck":(0,1.48,0),"head":(0,1.60,0),
+               "upper_arm_l":(-.16,1.42,0),"forearm_l":(-.30,1.16,.01),
+               "upper_arm_r":(.16,1.42,0),"forearm_r":(.30,1.16,.01),
+               "thigh_l":(-.09,.86,0),"shin_l":(-.10,.46,0),
+               "thigh_r":(.09,.86,0),"shin_r":(.10,.46,0)}
+    for mesh in meshes:
+        pos=b"".join(struct.pack("<3f",*p) for p in mesh.pos)
+        mins=[min(p[i] for p in mesh.pos) for i in range(3)]
+        maxs=[max(p[i] for p in mesh.pos) for i in range(3)]
+        attrs={
+          "POSITION":add_accessor(pos,5126,"VEC3",len(mesh.pos),34962,(mins,maxs)),
+          "NORMAL":add_accessor(b"".join(struct.pack("<3f",*n) for n in mesh.norm),5126,"VEC3",len(mesh.norm),34962),
+          "TEXCOORD_0":add_accessor(b"".join(struct.pack("<2f",*u) for u in mesh.uv),5126,"VEC2",len(mesh.uv),34962),
+          "JOINTS_0":add_accessor(b"".join(struct.pack("<4B",j,0,0,0) for j in mesh.joints),5121,"VEC4",len(mesh.joints),34962),
+          "WEIGHTS_0":add_accessor(b"".join(struct.pack("<4f",1,0,0,0) for _ in mesh.joints),5126,"VEC4",len(mesh.joints),34962),
+        }
+        prim={"attributes":attrs,"material":mesh.material,
+              "indices":add_accessor(b"".join(struct.pack("<I",i) for i in mesh.idx),5125,"SCALAR",len(mesh.idx),34963)}
+        if mesh.morphs:
+            prim["targets"]=[{"POSITION":add_accessor(
+                b"".join(struct.pack("<3f",*d) for d in deltas),
+                5126,"VEC3",len(deltas),34962)} for deltas in mesh.morphs.values()]
+        gm={"name":mesh.name,"primitives":[prim]}
+        if mesh.morphs:
+            gm["weights"]=[0]*len(mesh.morphs)
+            gm["extras"]={"targetNames":list(mesh.morphs)}
+        gltf_meshes.append(gm)
+        nodes.append({"name":mesh.name,"mesh":len(gltf_meshes)-1,"skin":0})
+    joint_node_start=len(nodes)
+    for name in joint_names:
+        nodes.append({"name":name,"translation":list(joint_pos[name])})
+    ibm=b""
+    for name in joint_names:
+        x,y,z=joint_pos[name]
+        ibm+=struct.pack("<16f",1,0,0,0, 0,1,0,0, 0,0,1,0, -x,-y,-z,1)
+    ibm_acc=add_accessor(ibm,5126,"MAT4",len(joint_names))
+    skin_rgb=recipe["face"]["skin_rgb"]; hair_rgb=recipe["hair"]["color_rgb"]
+    gar_rgb=recipe["garments"]["color_rgb"]
+    materials=[
+      {"name":"Skin","pbrMetallicRoughness":{"baseColorFactor":skin_rgb+[1],"roughnessFactor":.62}},
+      {"name":"Face","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1],"roughnessFactor":.58}},
+      {"name":"Garment","pbrMetallicRoughness":{"baseColorFactor":gar_rgb+[1],"roughnessFactor":.82}},
+      {"name":"HairCards","doubleSided":True,"alphaMode":"BLEND",
+       "pbrMetallicRoughness":{"baseColorFactor":hair_rgb+[.96],"roughnessFactor":.48}},
+    ]
+    gltf={"asset":{"version":"2.0","generator":"Omnius Persona Clean Model Pipeline v0.21.0"},
+          "scene":0,"scenes":[{"nodes":list(range(len(meshes)))+[joint_node_start]}],
+          "nodes":nodes,"meshes":gltf_meshes,"materials":materials,
+          "skins":[{"name":"PersonaCleanRig","inverseBindMatrices":ibm_acc,
+                    "joints":list(range(joint_node_start,joint_node_start+len(joint_names))),
+                    "skeleton":joint_node_start}],
+          "accessors":accessors,"bufferViews":views,
+          "buffers":[{"byteLength":offset}],
+          "extras":{"omnius_recipe_format":"omnius-clean-model-recipe v1",
+                    "license":"MIT (Persona own parametric code); see LICENSES.md in bundle"}}
+    if face_image:
+        blob,mime=face_image
+        view=add_view(blob)
+        gltf["buffers"][0]["byteLength"]=offset
+        gltf["images"]=[{"bufferView":view,"mimeType":mime,"name":"portrait-projection"}]
+        gltf["samplers"]=[{"magFilter":9729,"minFilter":9729,"wrapS":10497,"wrapT":33071}]
+        gltf["textures"]=[{"source":0,"sampler":0}]
+        materials[1]["pbrMetallicRoughness"]["baseColorTexture"]={"index":0}
+    js=json.dumps(gltf,separators=(",",":")).encode()
+    js+=b" "*((4-len(js)%4)%4)
+    binblob=b"".join(bin_parts)
+    total=12+8+len(js)+8+len(binblob)
+    return (struct.pack("<III",0x46546C67,2,total)+
+            struct.pack("<II",len(js),0x4E4F534A)+js+
+            struct.pack("<II",len(binblob),0x004E4942)+binblob)
+
+def _clean_face_image(char):
+    gallery={i.get("id"):i for i in load_gallery()}
+    for field in ("default_portrait_id","reference_id"):
+        item=gallery.get(char.get(field))
+        if not item or item.get("rating")!="sfw":
+            continue
+        src=IMAGES/Path(item.get("file","")).name
+        if not src.exists(): continue
+        blob=src.read_bytes(); ext=src.suffix.lower()
+        if ext==".png" and blob[:8]==b"\x89PNG\r\n\x1a\n":
+            return (blob,"image/png"), item
+        if ext in (".jpg",".jpeg") and blob[:3]==b"\xff\xd8\xff":
+            return (blob,"image/jpeg"), item
+        return None, item  # webp etc: honest placeholder, no embed
+    return None, None
+
+def clean_pipeline_payload(char_id=None):
+    with clean_lock:
+        state=dict(clean_state); state["stages"]=[dict(s) for s in clean_state["stages"]]
+    builds=[]
+    if char_id and _ID_RE.match(str(char_id)):
+        d=CLEAN_MODELS/str(char_id)
+        if d.exists():
+            for b in sorted(d.iterdir(), reverse=True)[:10]:
+                r=b/"recipe.json"
+                if r.exists():
+                    try:
+                        rec=json.loads(r.read_text(encoding="utf-8"))
+                        builds.append({"build_id":b.name,
+                                       "created_at":rec.get("created_at"),
+                                       "glb_bytes":rec.get("glb_bytes"),
+                                       "triangles":rec.get("triangles")})
+                    except Exception: pass
+    return {"state":state,"engines":clean_engines_payload(),
+            "stage_defs":[{"id":i,"label":l,"detail":d} for i,l,d in CLEAN_STAGES],
+            "builds":builds}
+
+def _clean_set_stage(stage_id, status, detail=None):
+    with clean_lock:
+        done=0
+        for s in clean_state["stages"]:
+            if s["id"]==stage_id:
+                s["status"]=status
+                if detail: s["detail"]=detail
+            if s["status"] in ("done","skipped"): done+=1
+        clean_state["percent"]=int(done*100/max(1,len(clean_state["stages"])))
+        clean_state["message"]=detail or clean_state["message"]
+
+def _clean_cancelled():
+    with clean_lock:
+        return bool(clean_state["cancel_requested"])
+
+def _clean_loop(char, options):
+    build_id=clean_state["build_id"]
+    try:
+        recipe=clean_recipe(char, options)
+        # 1 reference
+        _clean_set_stage("reference","running","Checking reference set + portrait…")
+        sets=list_reference_sets(char["id"]) if "_refset_manifest" in globals() else []
+        face_image, portrait_item=_clean_face_image(char)
+        recipe["reference"]={"sets":len(sets),
+            "shots":sum(len(s.get("shots") or []) for s in sets),
+            "portrait":bool(portrait_item),
+            "portrait_embedded":bool(face_image)}
+        if _clean_cancelled(): raise InterruptedError
+        _clean_set_stage("reference","done",
+            f"{len(sets)} reference set(s), portrait {'embedded' if face_image else 'placeholder (PNG/JPG portrait embeds)'}")
+        # 2 body, 3 face, 4 hair, 5 garments: build meshes stage by stage
+        _clean_set_stage("body","running","Parametric body from presets…")
+        meshes, guides=_build_meshes(recipe)
+        recipe["hair"]["guide_curves"]=guides
+        recipe["mesh_stats"]={m.name:{"vertices":len(m.pos),
+                               "triangles":len(m.idx)//3} for m in meshes}
+        if _clean_cancelled(): raise InterruptedError
+        _clean_set_stage("body","done",
+            f"Height {recipe['body']['height_m']} m, width ×{recipe['body']['width_scale']}")
+        _clean_set_stage("face","done",
+            "Head + portrait projection placeholder" if face_image else
+            "Head mesh; add SFW PNG/JPG portrait to embed texture")
+        _clean_set_stage("hair","done",
+            f"{len(guides)} guide curves -> hair cards, {recipe['hair']['length_m']} m")
+        _clean_set_stage("garments","done","Fitted top + leggings shell")
+        if _clean_cancelled(): raise InterruptedError
+        _clean_set_stage("rig","done",
+            f"{len(recipe['rig']['joints'])} joints, {len(recipe['rig']['expressions'])} expression morphs")
+        _clean_set_stage("export","running","Writing GLB + recipe + license manifest…")
+        blob=_glb_bytes(meshes, recipe, face_image)
+        recipe["created_at"]=int(time.time()); recipe["glb_bytes"]=len(blob)
+        recipe["triangles"]=sum(len(m.idx)//3 for m in meshes)
+        recipe["glb_sha256"]=hashlib.sha256(blob).hexdigest()
+        out=CLEAN_MODELS/char["id"]/build_id; out.mkdir(parents=True,exist_ok=True)
+        (out/"model.glb").write_bytes(blob)
+        (out/"recipe.json").write_text(json.dumps(recipe,indent=2),encoding="utf-8")
+        licenses=("# License manifest — clean model\n\n"
+          "- Geometry/hair/rig: generated by Omnius Persona's own parametric "
+          "code (MIT). No SAFE-Hair, FLAME, SMPL, BFM, or Humanoit restricted "
+          "assets were used.\n"
+          "- Face texture: character portrait supplied/generated by the user "
+          "(placeholder projection), if embedded.\n"
+          "- External engines (Anny/GNM/SkinTokens/TRELLIS.2) were not bundled; "
+          "if used later, their notices must travel with the bundle.\n")
+        (out/"LICENSES.md").write_text(licenses,encoding="utf-8")
+        meta=import_model(char["id"], blob,
+                          f"{re.sub(r'[^A-Za-z0-9_-]+','-',str(char.get('name') or 'character'))}-clean.glb",
+                          "sfw")
+        _clean_set_stage("export","done",f"GLB {len(blob)//1024} KB, {recipe['triangles']} triangles")
+        with clean_lock:
+            clean_state.update({"running":False,"percent":100,
+                "message":"Clean model built — view it above in Sculpt.",
+                "result":{"build_id":build_id,"model":meta,
+                          "triangles":recipe["triangles"],"glb_bytes":len(blob)}})
+    except InterruptedError:
+        with clean_lock:
+            clean_state.update({"running":False,"message":"Clean build cancelled.",
+                                "error":None})
+            for s in clean_state["stages"]:
+                if s["status"]=="running": s["status"]="cancelled"
+    except Exception as e:
+        with clean_lock:
+            clean_state.update({"running":False,"error":str(e),
+                                "message":"Clean build failed: "+str(e)})
+
+def start_clean_pipeline(body):
+    char=next((c for c in load_characters()
+               if c.get("id")==body.get("character_id")),None)
+    if not char: raise LookupError("character not found")
+    if char.get("age") is None or int(char["age"])<21:
+        raise ValueError("Set this character's age to 21 or older first.")
+    with clean_lock:
+        if clean_state["running"]:
+            raise RuntimeError("A clean model build is already running.")
+        build_id=time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
+        clean_state.update({"running":True,"character_id":char["id"],
+            "build_id":build_id,"percent":0,"error":None,"result":None,
+            "cancel_requested":False,"message":"Starting clean pipeline…",
+            "stages":[{"id":i,"label":l,"detail":d,"status":"queued"}
+                      for i,l,d in CLEAN_STAGES]})
+    threading.Thread(target=_clean_loop,args=(char,body.get("options") or {}),
+                     daemon=True).start()
+    return clean_pipeline_payload(char["id"])
+
+def cancel_clean_pipeline():
+    with clean_lock:
+        was=clean_state["running"]; clean_state["cancel_requested"]=True
+    return {"running":was,"message":"Cancelling clean build…" if was else "No clean build running."}
+
+def latest_clean_build(char_id):
+    d=CLEAN_MODELS/str(char_id)
+    if not d.exists(): return None
+    builds=[b for b in d.iterdir() if (b/"model.glb").exists()]
+    return max(builds,key=lambda b:b.stat().st_mtime) if builds else None
+
+
 def load_characters():
     if CHARACTERS_FILE.exists():
         try:
@@ -2766,7 +3285,7 @@ def export_character_bundle(char_id):
         "lora": {"versions": [], "active_id": None},
         "asset_library": {"loras": [], "wardrobe": [], "settings": [],
                           "poses": [], "faces": []},
-        "owner": normalize_owner(char.get("owner")),
+        "owner": normalize_owner(char.get("owner")), "model": None,
     }
     for field, key in (("default_portrait_id", "portrait"),
                        ("reference_id", "reference")):
@@ -2820,6 +3339,17 @@ def export_character_bundle(char_id):
             assets[arc] = src.read_bytes()
             manifest["asset_library"][kind].append(
                 {"file": arc, "rating": rating, "source_id": iid})
+    clean_build = latest_clean_build(char_id)
+    if clean_build:
+        model_files = {}
+        for fname in ("model.glb", "recipe.json", "LICENSES.md"):
+            src = clean_build / fname
+            if src.exists():
+                assets["model/" + fname] = src.read_bytes()
+                model_files[fname] = "model/" + fname
+        if model_files:
+            manifest["model"] = {"build_id": clean_build.name,
+                                 "rating": "sfw", "files": model_files}
     kd = knowledge_dir(char_id)
     if kd.exists():
         for f in sorted(kd.iterdir()):
@@ -2977,6 +3507,20 @@ def import_character_bundle(blob):
             if state["mode"] == "sfw" and rating != "sfw":
                 raise PermissionError("Bundle contains NSFW-flagged asset images; switch to adult mode to import it.")
             asset_files[kind].append((data, fname, rating))
+    model_manifest = manifest.get("model") if isinstance(manifest.get("model"), dict) else None
+    model_files = {}
+    if model_manifest:
+        files = model_manifest.get("files") or {}
+        for fname in ("model.glb", "recipe.json", "LICENSES.md"):
+            arc = files.get(fname)
+            if not arc: continue
+            arc = str(arc); _validate_bundle_entry(arc)
+            if arc != "model/" + fname or arc not in names:
+                raise ValueError("Bundle model file entry is malformed: " + fname)
+            blob = z.read(arc)
+            if fname == "model.glb" and blob[:4] != b"glTF":
+                raise ValueError("Bundle model/model.glb is not a GLB file.")
+            model_files[fname] = blob
     # All validation passed: create gallery items, character, knowledge.
     bundle_owner = normalize_owner(manifest.get("owner") or cdata.get("owner"))
     imported_ids = {}
@@ -3035,6 +3579,16 @@ def import_character_bundle(blob):
                 item["character_id"] = char["id"]
                 item["character_name"] = char["name"]
         save_gallery(items)
+    if model_files:
+        build_id = re.sub(r"[^A-Za-z0-9_-]+", "-", str(model_manifest.get("build_id") or "imported"))[:60]
+        out = CLEAN_MODELS / char["id"] / build_id
+        out.mkdir(parents=True, exist_ok=True)
+        for fname, blob in model_files.items():
+            (out / fname).write_bytes(blob)
+        if "model.glb" in model_files and state["mode"] == "sfw":
+            import_model(char["id"], model_files["model.glb"], "clean-model.glb", "sfw")
+        elif "model.glb" in model_files:
+            import_model(char["id"], model_files["model.glb"], "clean-model.glb", "sfw")
     if knowledge_files:
         d = knowledge_dir(char["id"])
         d.mkdir(parents=True, exist_ok=True)
@@ -6543,6 +7097,9 @@ class Handler(BaseHTTPRequestHandler):
             payload["reference_set"] = refset_state_payload()
             self.send_json(payload)
             return
+        if path == "/api/sculpt/clean-pipeline":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            self.send_json(clean_pipeline_payload(qs.get("character_id", [""])[0])); return
         if path == "/api/sculpt/reference-set":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             cid = qs.get("character_id", [""])[0]
@@ -7288,6 +7845,18 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self.send_json({"error": str(e)}, code=400)
             return
+        if path == "/api/sculpt/clean-pipeline/start":
+            try:
+                self.send_json(start_clean_pipeline(body))
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404)
+            except RuntimeError as e:
+                self.send_json({"error": str(e)}, code=409)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
+        if path == "/api/sculpt/clean-pipeline/cancel":
+            self.send_json(cancel_clean_pipeline()); return
         if path == "/api/sculpt/reference-set/start":
             try:
                 result = start_reference_set(body)

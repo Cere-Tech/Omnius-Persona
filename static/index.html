@@ -408,6 +408,20 @@
       <div class="row" style="margin-top:8px"><button type="button" id="sculptMode_textured" onclick="setSculptMode('textured')">Textured</button><button type="button" class="secondary" id="sculptMode_clay" onclick="setSculptMode('clay')">Clay</button><button type="button" class="secondary" id="sculptMode_wireframe" onclick="setSculptMode('wireframe')">Wireframe</button></div>
       <p class="mut" id="sculptViewerNote">Drag to orbit, scroll to zoom. Built-in offline viewer (no downloads): embedded textures, skin/hair/clothing materials, rig bind pose, vertex colors and alpha are rendered; anything missing is named below instead of showing blank.</p>
       <div class="detailBox" id="sculptDiag" style="margin-top:8px"></div>
+      <h3>Clean Model Pipeline — license-clean 3D, one button</h3>
+      <p class="mut">Build her 3D body with <b>no license traps</b>: Persona's own parametric code (MIT) turns her presets + reference set into a body, face, procedural hair cards, garments, rig and expression morphs, then exports a <b>.glb + recipe.json + license manifest</b> that travels in her character bundle under <code>model/</code>. Optional external clean engines — <b>Anny</b> (body), <b>GNM</b> (face), <b>SkinTokens</b> (rig), <b>TRELLIS.2</b> (garments) — are detected below and never bundled; without them the built-in fallback still builds a model locally. No SAFE-Hair / FLAME / SMPL restricted assets, ever. Honest limit: v1 is a parametric blockout with portrait texture projection, not a photoreal scan — the recipe is the editable source of truth.</p>
+      <div class="row" style="align-items:end">
+        <div><label>Height (m)</label><input id="cleanHeight" type="number" step="0.01" min="1.35" max="2.05" value="1.68"></div>
+        <div><label>Hair length (m)</label><input id="cleanHairLength" type="number" step="0.01" min="0.05" max="1.1" placeholder="from preset"></div>
+        <div><label>Hair waves 0–1</label><input id="cleanHairWaves" type="number" step="0.05" min="0" max="1" placeholder="from preset"></div>
+      </div>
+      <div class="row" style="align-items:end;margin-top:8px">
+        <button id="cleanBuildBtn" type="button">Build clean model</button>
+        <button class="secondary" id="cleanCancelBtn" type="button" disabled>■ Cancel build</button>
+      </div>
+      <p class="mut" id="cleanStatus"></p>
+      <div id="cleanStages" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px"></div>
+      <div id="cleanEngines" style="margin-top:8px"></div>
       <h3>Reference set for Humanoit fitting</h3>
       <p class="mut">Humanoit's <b>References → Photos → Auto Align</b> wants aligned views nobody has lying around. This queues them: front full-body, side profile, back, face front, face profile — neutral background, even light, modest full-coverage fitted clothing, identity locked to her portrait (face-cropped). <b>Always SFW</b>, whatever mode you're in, because reference sets feed shareable 3D work. Shots generate one at a time; edit any instructions, untick any shot. Results are labeled in the gallery and saved as a set you can download as one zip for Humanoit.</p>
       <div id="refsetShots"></div>
@@ -822,7 +836,7 @@ let jarvisState = null, jarvisLastStatus = null, jarvisFieldsLoaded = false;
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.20.10";
+const PAGE_VERSION = "0.21.0";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -1177,7 +1191,41 @@ async function refreshSculpt(){
   renderSculptRight();
   await loadSculptModels();
   await loadRefSet();
+  loadClean();
 }
+
+// ---- Clean Model Pipeline (v0.21.0) ----
+let cleanPollTimer=null;
+function renderClean(d){
+  const st=(d&&d.state)||{}; const stages=st.stages&&st.stages.length?st.stages:(d.stage_defs||[]).map(s=>({...s,status:"queued"}));
+  const icon={queued:"○",running:"◐",done:"✓",skipped:"–",cancelled:"■",failed:"✕"};
+  const box=$("cleanStages"); if(box) box.innerHTML=stages.map(s=>`<div class="detailBox" style="margin:0"><b>${icon[s.status]||"○"} ${esc(s.label)}</b><div class="mut">${esc(s.detail||"")}</div><div class="mut">${esc(s.status)}</div></div>`).join("");
+  const eb=$("cleanEngines"); if(eb) eb.innerHTML="<b>External clean engines (optional, never bundled)</b>"+(d.engines||[]).map(e=>`<div class="mut">${esc(e.name)} · ${esc(e.license)} · <b>${esc(e.status)}</b> — ${esc(e.note)}</div>`).join("");
+  const cs=$("cleanStatus"); if(cs) cs.textContent=(st.message||"")+(st.running?` (${st.percent||0}%)`:"");
+  const bb=$("cleanBuildBtn"), cb=$("cleanCancelBtn");
+  if(bb) bb.disabled=!!st.running; if(cb) cb.disabled=!st.running;
+  if(st.running && !cleanPollTimer) cleanPollTimer=setInterval(loadClean,700);
+  if(!st.running && cleanPollTimer){ clearInterval(cleanPollTimer); cleanPollTimer=null;
+    if(st.result&&st.result.model){ loadSculptModels(); const id=$("sculptCharacter").value; if(id) viewSculptModel(id,st.result.model.file); } }
+}
+async function loadClean(){
+  const id=$("sculptCharacter")?$("sculptCharacter").value:"";
+  try{ const r=await fetch("/api/sculpt/clean-pipeline?character_id="+encodeURIComponent(id)); renderClean(await r.json()); }
+  catch(e){ const cs=$("cleanStatus"); if(cs) cs.textContent="Clean pipeline: "+e.message; }
+}
+async function startClean(){
+  const id=$("sculptCharacter").value; if(!id){ $("cleanStatus").textContent="Select a character first."; return; }
+  const opts={height_m:parseFloat($("cleanHeight").value)||1.68};
+  const hl=parseFloat($("cleanHairLength").value); if(!isNaN(hl)) opts.hair_length_m=hl;
+  const hw=parseFloat($("cleanHairWaves").value); if(!isNaN(hw)) opts.hair_waves=hw;
+  try{ const r=await fetch("/api/sculpt/clean-pipeline/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({character_id:id,options:opts})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||r.status); renderClean(d);
+  }catch(e){ $("cleanStatus").textContent="Clean build: "+e.message; }
+}
+async function cancelClean(){
+  try{ await fetch("/api/sculpt/clean-pipeline/cancel",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}); loadClean(); }catch(e){}
+}
+
 async function loadSculptModels(){
   const id = $("sculptCharacter").value; const box = $("sculptModelList");
   if(!id){ box.innerHTML = `<p class="mut">Save a character first, then import her GLB here.</p>`; return; }
@@ -1841,7 +1889,7 @@ async function saveAssemble(){
 function initSculpt(){
   const btn=$("sculptImportBtn"), file=$("sculptImportFile"); if(!btn||!file) return;
   btn.onclick=()=>file.click();
-  $("sculptCharacter").onchange=()=>{ assembleData=null; assemblePicks={}; const ab=$("assembleSlots"); if(ab)ab.innerHTML=""; const ap=$("assemblePicker"); if(ap)ap.innerHTML=""; renderSculptRight(); loadSculptModels(); loadRefSet(); };
+  $("sculptCharacter").onchange=()=>{ assembleData=null; assemblePicks={}; const ab=$("assembleSlots"); if(ab)ab.innerHTML=""; const ap=$("assemblePicker"); if(ap)ap.innerHTML=""; renderSculptRight(); loadSculptModels(); loadRefSet(); loadClean(); };
   const ex=$("sculptSetExitBtn"); if(ex) ex.onclick=exitSculptSet;
   const sd=$("sculptSetDeleteBtn"); if(sd) sd.onclick=()=>askDeleteSculptSet(null);
   const dc=$("refSetDeleteCancelBtn"); if(dc) dc.onclick=closeDeleteSculptSet;
@@ -1851,6 +1899,8 @@ function initSculpt(){
   const al=$("assembleLoadBtn"); if(al) al.onclick=loadAssemble;
   const as=$("assembleSaveBtn"); if(as) as.onclick=saveAssemble;
   const rc=$("refsetCancelBtn"); if(rc) rc.onclick=cancelRefSet;
+  const cbb=$("cleanBuildBtn"); if(cbb) cbb.onclick=startClean;
+  const ccb=$("cleanCancelBtn"); if(ccb) ccb.onclick=cancelClean;
   const rh=$("sculptRefSetProgressHide"); if(rh) rh.onclick=()=>{ if(refsetProgressState) refsetProgressDismissed=refsetProgressState.set_id; renderRefSetProgress(); };
   file.onchange=async()=>{
     const f=file.files[0]; file.value=""; if(!f) return;
