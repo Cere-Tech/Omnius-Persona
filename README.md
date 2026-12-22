@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner-github-social.png" alt="Omnius — Open tools. Owned by you." width="880">
+  <img src="banner-github-social.png" alt="Omnius — Open tools. Owned by you." width="880">
 </p>
 
 # Omnius Persona — own your characters
