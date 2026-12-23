@@ -189,6 +189,12 @@ Nothing optional is downloaded silently, ever.
 
 ## Version history (newest first)
 
+## Version 0.21.4 Version-banner fix
+
+Fixed the false "Version mismatch" banner from v0.21.3 (page version
+constant not bumped). The dashboard now injects its version into the
+page at serve time. Proof: badge **v0.21.4**, no mismatch banner.
+
 ## Version 0.21.3 Default seed assets + Hair bundle + provenance IDs
 
 Eleven SFW starter references ship in `examples/default-assets/`

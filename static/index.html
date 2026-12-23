@@ -850,7 +850,7 @@ let jarvisState = null, jarvisLastStatus = null, jarvisFieldsLoaded = false;
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.21.2";
+const PAGE_VERSION = "__PERSONA_VERSION__"; // injected by app.py at serve time; a stale cached page keeps its old value, which is what the mismatch banner detects
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -3911,7 +3911,7 @@ $("updateInstallBtn").onclick=async()=>{
     const ab=$("adminVersionBadge"); if(ab) ab.textContent="v"+(s.version||"?");
     document.querySelectorAll(".versionFooterText").forEach(el=>el.textContent="v"+(s.version||"?"));
     step("modeUI", ()=>updateModeUI());
-    if(s.version && s.version !== PAGE_VERSION){
+    if(s.version && PAGE_VERSION !== "__PERSONA_"+"VERSION__" && s.version !== PAGE_VERSION){
       const b=$("versionBanner");
       b.style.display="block";
       b.innerHTML = `<b>Version mismatch:</b> this page is v${PAGE_VERSION} but the running dashboard is v${esc(s.version)}. ` +

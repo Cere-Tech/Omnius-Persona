@@ -19,7 +19,7 @@ presence. The character is the product).
 > documentation (GitHub and elsewhere); keep it accurate and honest,
 > limitations included.
 >
-> **Version described: 0.21.3**
+> **Version described: 0.21.4**
 > **Release-file rule:** every release zip filename carries its
 > version — `omnius-persona-v<version>.zip` (formerly
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
@@ -1120,6 +1120,14 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 (when there was a reason worth recording), and **when**. The body of
 this document always describes the current version; this log is the
 history of how it got there.
+
+### v0.21.4 — 2026-12-22
+
+- Fixed false "Version mismatch" banner: the page's baked-in version
+  constant was not bumped in v0.21.3. The dashboard now injects its
+  own version into the page when serving it, so page and dashboard
+  can never drift; a genuinely stale cached page still triggers the
+  banner correctly.
 
 ### v0.21.3 — 2026-12-22
 - **What/how (default seed assets + Hair bundle):** eleven SFW

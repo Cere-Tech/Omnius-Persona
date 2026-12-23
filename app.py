@@ -45,7 +45,7 @@ KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.21.3"
+VERSION = "0.21.4"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -7379,7 +7379,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
         if path in ("/", "/index.html"):
-            data = (STATIC / "index.html").read_bytes()
+            data = (STATIC / "index.html").read_bytes().replace(b"__PERSONA_VERSION__", VERSION.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
