@@ -8,6 +8,9 @@ modest resolution, server-enforced adult/SFW mode for gallery + generation.
 Run:  python app.py   then open http://127.0.0.1:8765
 """
 import base64
+import binascii
+import hmac
+import secrets
 import contextlib
 import hashlib
 import io
@@ -42,7 +45,7 @@ KNOWLEDGE = DATA / "knowledge"
 MODELS = DATA / "models"
 LORAS = DATA / "loras"
 CONFIG_FILE = ROOT / "config.json"
-VERSION = "0.21.1"
+VERSION = "0.21.3"
 # Future multi-user note (planned, not implemented): characters, gallery
 # images, and (later) chats will each carry an owner/user_id field so the
 # Admin tab can search by username / user ID once Persona goes online.
@@ -54,7 +57,19 @@ UPDATE_ALLOWED = {"app.py", "README.md", "FEATURES.md", "REQUIREMENTS.md", "LICE
                "examples/maia/maia-cafe.webp", "examples/maia/maia-forest.webp",
                "examples/maia/maia-library.webp", "examples/maia/maia-city-rain.webp",
                "examples/maia/maia-notes.md", "examples/maia/maia.character.zip",
-               "assets/banner-github-social.png"}
+               "assets/banner-github-social.png",
+               "examples/default-assets/default-mansion-patio-dance.webp",
+               "examples/default-assets/default-beach-sundress.webp",
+               "examples/default-assets/default-forest-flannel.webp",
+               "examples/default-assets/default-city-blazer.webp",
+               "examples/default-assets/default-suburban-sweater.webp",
+               "examples/default-assets/default-ballroom-gown.webp",
+               "examples/default-assets/default-club-sequins.webp",
+               "examples/default-assets/default-cafe-cardigan.webp",
+               "examples/default-assets/default-library-turtleneck.webp",
+               "examples/default-assets/default-winter-coat.webp",
+               "examples/default-assets/default-garden-party.webp",
+               "examples/default-assets/PROVENANCE.md"}
 
 DEFAULT_CONFIG = {
     "comfy_url": "http://127.0.0.1:8188",
@@ -83,6 +98,12 @@ DEFAULT_CONFIG = {
     "keeper_folder": "",
     "quality_mode": "standard",
     "example_seeded": False,
+    "default_assets_seeded": False,
+    # Provenance (v0.21.3): install id + secret salt live ONLY in
+    # config.json -- never returned to the page, never in bundles,
+    # exports, or update zips. Generated on first generation.
+    "provenance_install_id": "",
+    "provenance_salt": "",
     "update_repo": "Cere-Tech/Omnius-Persona",
     "auto_update_stable": False,
     "update_last_check_at": None,
@@ -1735,7 +1756,7 @@ def png_dimensions(path):
 
 
 
-ASSET_KINDS = ("loras", "wardrobe", "settings", "poses", "faces")
+ASSET_KINDS = ("loras", "wardrobe", "hair", "settings", "poses", "faces")
 PASS_PARENT_FIELDS = ("refined_from", "detailed_from", "upscaled_from", "inpainted_from")
 
 def pass_parent_id(item):
@@ -1766,7 +1787,7 @@ def clean_pass_item(item, label):
     for k in ("collection", "favorite", "imported", "imported_from",
               "blend_references", "duplicate_of", "duplicate_records_merged",
               "reference_set", "reference_set_id", "reference_shot",
-              "pass_count", "pass_labels", "passes"):
+              "pass_count", "pass_labels", "passes", "provenance"):
         out.pop(k, None)
     out["parent_id"] = item.get("id")
     out["root_id"] = item.get("root_id") or pass_parent_id(item) or item.get("id")
@@ -1835,6 +1856,174 @@ def enrich_gallery_items(items):
 def save_gallery(items):
     DATA.mkdir(parents=True, exist_ok=True)
     GALLERY_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+# --- Provenance IDs (v0.21.3, Chris ruling 2026-12-22) ---
+# "Your ownership covers good behavior and bad behavior, act
+# accordingly." Every image Persona generates (generation, refine,
+# detail, upscale, region edit) is stamped with an anonymized
+# provenance ID: HMAC-SHA256(secret salt, install id | timestamp |
+# gallery id), truncated -- publicly random-looking, reversible by
+# nobody. The ID is embedded in the file metadata (PNG tEXt chunk;
+# JPEG COM segment if a JPEG ever flows through) and recorded in a
+# LOCAL sidecar (data/provenance.jsonl) mapping ID -> gallery item.
+# Self-hosted means no backend and no phone-home: the mapping never
+# leaves this computer, and the salt/install id live only in
+# config.json (never returned to the page, never exported in
+# character bundles or update zips). If authorities ever ask about
+# illegal content made with Persona, the owner of this install can
+# resolve an ID from the sidecar; Omnius will not be a shield.
+# Honest limits: metadata can be stripped (screenshot, re-encode,
+# metadata scrubber) and this is disclosed, not hidden. A robust
+# invisible watermark that survives re-encoding is NOT feasible in
+# stdlib Python (fragile LSB steganography would be theater, not
+# provenance), so it is a design note for the hosted front-end,
+# where a real watermarking model can run server-side.
+PROVENANCE_FILE = DATA / "provenance.jsonl"
+PROVENANCE_KEYWORD = "Omnius-Provenance"
+_provenance_lock = threading.Lock()
+
+def _provenance_identity():
+    install_id = str(CONFIG.get("provenance_install_id") or "")
+    salt = str(CONFIG.get("provenance_salt") or "")
+    changed = False
+    if not re.fullmatch(r"[0-9a-f]{32}", install_id):
+        install_id = uuid.uuid4().hex
+        CONFIG["provenance_install_id"] = install_id
+        changed = True
+    if not re.fullmatch(r"[0-9a-f]{64}", salt):
+        salt = secrets.token_hex(32)
+        CONFIG["provenance_salt"] = salt
+        changed = True
+    if changed:
+        save_config()
+    return install_id, salt
+
+def make_provenance_id(gallery_id, created_at):
+    install_id, salt = _provenance_identity()
+    digest = hmac.new(bytes.fromhex(salt),
+                      f"{install_id}|{int(created_at)}|{gallery_id}".encode(),
+                      hashlib.sha256).hexdigest()
+    return "omnius-prov-v1-" + digest[:32]
+
+def _png_chunk(kind, payload):
+    return (struct.pack(">I", len(payload)) + kind + payload
+            + struct.pack(">I", binascii.crc32(kind + payload) & 0xFFFFFFFF))
+
+def embed_provenance(blob, prov_id):
+    """Embed prov_id in PNG tEXt / JPEG COM metadata. Returns
+    (blob, embedded_bool). Other formats pass through unstamped."""
+    text = (f"{prov_id}; generated with Omnius Persona; "
+            "provenance disclosed -- see Admin").encode("latin-1", "replace")
+    if blob[:8] == b"\x89PNG\r\n\x1a\n":
+        out = [blob[:8]]
+        pos, inserted = 8, False
+        while pos + 8 <= len(blob):
+            length = struct.unpack(">I", blob[pos:pos + 4])[0]
+            kind = blob[pos + 4:pos + 8]
+            chunk = blob[pos:pos + 12 + length]
+            if len(chunk) < 12 + length:
+                return blob, False
+            if kind == b"tEXt" and chunk[8:].split(b"\x00", 1)[0] == \
+                    PROVENANCE_KEYWORD.encode():
+                pass  # drop stale stamp; fresh one inserted below
+            else:
+                out.append(chunk)
+            if kind == b"IHDR" and not inserted:
+                out.append(_png_chunk(
+                    b"tEXt", PROVENANCE_KEYWORD.encode() + b"\x00" + text))
+                inserted = True
+            pos += 12 + length
+            if kind == b"IEND":
+                break
+        return (b"".join(out), True) if inserted else (blob, False)
+    if blob[:2] == b"\xff\xd8":
+        payload = PROVENANCE_KEYWORD.encode() + b": " + text
+        segment = b"\xff\xfe" + struct.pack(">H", len(payload) + 2) + payload
+        return blob[:2] + segment + blob[2:], True
+    return blob, False
+
+def extract_provenance(blob):
+    """Provenance ID embedded in PNG/JPEG metadata, or None."""
+    if blob[:8] == b"\x89PNG\r\n\x1a\n":
+        pos = 8
+        while pos + 8 <= len(blob):
+            length = struct.unpack(">I", blob[pos:pos + 4])[0]
+            kind = blob[pos + 4:pos + 8]
+            data = blob[pos + 8:pos + 8 + length]
+            if kind == b"tEXt":
+                key, _, value = data.partition(b"\x00")
+                if key == PROVENANCE_KEYWORD.encode():
+                    m = re.search(rb"omnius-prov-v1-[0-9a-f]{32}", value)
+                    return m.group(0).decode() if m else None
+            pos += 12 + length
+            if kind == b"IEND":
+                break
+        return None
+    if blob[:2] == b"\xff\xd8":
+        m = re.search(rb"omnius-prov-v1-[0-9a-f]{32}", blob[:65536])
+        return m.group(0).decode() if m else None
+    return None
+
+def stamp_provenance(item, kind):
+    """Stamp a freshly generated gallery item in place: embed the
+    ID in its file, update content hash, append the local sidecar
+    record. Never raises -- provenance must not break generation;
+    failures are recorded on the item honestly."""
+    try:
+        created_at = int(item.get("created_at") or time.time())
+        prov_id = make_provenance_id(item.get("id"), created_at)
+        path = IMAGES / Path(item.get("file", "")).name
+        blob, embedded = embed_provenance(path.read_bytes(), prov_id)
+        if embedded:
+            path.write_bytes(blob)
+        item["content_sha256"] = hashlib.sha256(blob).hexdigest()
+        item["provenance"] = {"id": prov_id, "version": 1, "kind": kind,
+                              "embedded": bool(embedded),
+                              "created_at": created_at}
+        record = {"provenance_id": prov_id, "gallery_id": item.get("id"),
+                  "file": item.get("file"), "kind": kind,
+                  "created_at": created_at, "embedded": bool(embedded),
+                  "content_sha256": item["content_sha256"],
+                  "parent_id": pass_parent_id(item),
+                  "root_id": item.get("root_id"),
+                  "character_id": item.get("character_id"),
+                  "rating": item.get("rating")}
+        with _provenance_lock:
+            DATA.mkdir(parents=True, exist_ok=True)
+            with open(PROVENANCE_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+    except Exception as e:
+        item["provenance"] = {"id": None, "version": 1, "kind": kind,
+                              "embedded": False, "error": str(e)[:200]}
+    return item
+
+def lookup_provenance(prov_id):
+    """Resolve a provenance ID against the LOCAL sidecar only.
+    Returns the record plus whether the file still carries the
+    embedded ID, or None. No network, no backend."""
+    prov_id = str(prov_id or "").strip()
+    if not re.fullmatch(r"omnius-prov-v1-[0-9a-f]{32}", prov_id):
+        raise ValueError("Provenance ID must look like "
+                         "omnius-prov-v1-<32 hex characters>.")
+    if not PROVENANCE_FILE.exists():
+        return None
+    found = None
+    for line in PROVENANCE_FILE.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if rec.get("provenance_id") == prov_id:
+            found = rec
+    if not found:
+        return None
+    path = IMAGES / Path(found.get("file", "")).name
+    found = dict(found)
+    found["file_present"] = path.exists()
+    found["embedded_id_matches"] = bool(
+        path.exists() and extract_provenance(path.read_bytes()) == prov_id)
+    return found
 
 
 # --- Character library (v0.14.0) ---
@@ -3284,8 +3473,7 @@ def export_character_bundle(char_id):
         },
         "portrait": None, "reference": None, "knowledge": [],
         "lora": {"versions": [], "active_id": None},
-        "asset_library": {"loras": [], "wardrobe": [], "settings": [],
-                          "poses": [], "faces": []},
+        "asset_library": {kind: [] for kind in ASSET_KINDS},
         "owner": normalize_owner(char.get("owner")), "model": None,
     }
     for field, key in (("default_portrait_id", "portrait"),
@@ -4078,7 +4266,7 @@ def build_workflow(prompt, negative, seed, reference_name=None, identity_strengt
     return workflow
 
 
-def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False, pose_lock_shot=None, pose_preset=None, pose_strength=0.8, custom_skeleton=None, wardrobe=None, wardrobe_reference_item=None, lora_spec=None, setting_item=None, face_item=None, pose_item=None, nuclear_refset=False):
+def generate(prompt, negative, seed, character, reference_item=None, identity_strength=0.8, width=None, height=None, size_label=None, blend_items=None, quality=None, crop_reference=True, hands_away=False, pose=None, force_sfw=False, pose_lock_shot=None, pose_preset=None, pose_strength=0.8, custom_skeleton=None, wardrobe=None, wardrobe_reference_item=None, lora_spec=None, setting_item=None, face_item=None, pose_item=None, hair_item=None, nuclear_refset=False):
     gen_started = time.time()
     # force_sfw: reference sets are always SFW (they feed public-facing
     # 3D fitting), whatever mode the studio is in.
@@ -4174,7 +4362,8 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
     asset_warnings = []
     for kind, asset_item, weight, preset, wtype in (
             ("setting", setting_item, 0.45, "PLUS (high strength)", "style transfer"),
-            ("face", face_item, 0.55, "PLUS FACE (portraits)", "standard")):
+            ("face", face_item, 0.55, "PLUS FACE (portraits)", "standard"),
+            ("hair", hair_item, 0.5, "PLUS (high strength)", "style transfer")):
         if not asset_item:
             continue
         if mode == "sfw" and asset_item.get("rating") != "sfw":
@@ -4182,13 +4371,16 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
         elif identity_addon_status() != "ready":
             asset_warnings.append(f"{kind.title()} reference skipped: IPAdapter add-on is not ready.")
         else:
-            crop = reference_crop_box(asset_item, True, tight=True) if kind == "face" else None
+            crop = reference_crop_box(asset_item, True, tight=True) if kind in ("face", "hair") else None
             extra_refs.append((upload_bytes_to_comfy(
                 (IMAGES / Path(asset_item.get("file", "")).name).read_bytes(),
                 f"{kind}-reference-" + Path(asset_item.get("file", "image.png")).name),
                 weight, crop, preset, wtype))
             if kind == "setting":
                 prompt = append_prompt_terms(prompt, "(same setting and background environment:1.2)")
+            elif kind == "hair":
+                hair_text = str((asset_item.get("default_asset") or {}).get("hair") or "").strip()
+                prompt = append_prompt_terms(prompt, f"(same hairstyle:1.25), {hair_text}" if hair_text else "(same hairstyle:1.25)")
             else:
                 prompt = append_prompt_terms(prompt, "(same facial expression:1.15)")
     lora = None
@@ -4313,6 +4505,7 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                               "family": lora_spec.get("family")} if lora else None),
                     "setting_reference_id": setting_item.get("id") if setting_item else None,
                     "face_reference_id": face_item.get("id") if face_item else None,
+                    "hair_reference_id": hair_item.get("id") if hair_item else None,
                     "pose_reference_id": pose_item.get("id") if pose_item else None,
                     "asset_warning": " ".join(asset_warnings) or None,
                     "checkpoint": CONFIG["checkpoint"], "width": width or CONFIG["width"], "height": height or CONFIG["height"], "size_label": size_label,
@@ -4325,6 +4518,7 @@ def generate(prompt, negative, seed, character, reference_item=None, identity_st
                     "created_at": int(time.time()), "duration_seconds": round(time.time() - gen_started, 1),
                 }
                 item["root_id"] = item["id"]
+                stamp_provenance(item, "generation")
                 items = load_gallery()
                 items.insert(0, item)
                 save_gallery(items)
@@ -4454,6 +4648,7 @@ def upscale_image(item, factor):
                     "duration_seconds": round(time.time() - started, 1),
                 })
                 new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
+                stamp_provenance(new_item, "upscale")
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 return new_item
@@ -4602,6 +4797,7 @@ def refine_image(item, denoise=0.35, auto=False, quality=None):
                     "duration_seconds": round(time.time() - started, 1),
                 })
                 new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
+                stamp_provenance(new_item, "refine")
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -4729,6 +4925,7 @@ def detail_image(item, auto=False):
                     "duration_seconds": round(time.time() - started, 1),
                 })
                 new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
+                stamp_provenance(new_item, "detail")
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -4897,6 +5094,7 @@ def inpaint_image(item, mask_blob, edit_prompt, denoise=0.75):
                 })
                 # Rating + character assignment are inherited via dict(item).
                 new_item["content_sha256"] = hashlib.sha256(blob).hexdigest()
+                stamp_provenance(new_item, "region-edit")
                 ensure_owner(new_item)
                 items = load_gallery(); items.insert(0, new_item); save_gallery(items)
                 progress_state.update({"active": False, "phase": "done",
@@ -5209,6 +5407,7 @@ def generate_one(body, progress_callback=None):
         return found
     setting_item = asset_item("setting_reference_id")
     face_item = asset_item("face_reference_id")
+    hair_item = asset_item("hair_reference_id")
     pose_item = asset_item("pose_reference_id")
     if pose_item and pose_preset == "none":
         pose_preset = "standing-relaxed"  # skeleton overrides shape; preset only arms pose lock
@@ -5247,7 +5446,7 @@ def generate_one(body, progress_callback=None):
                     custom_skeleton=pose_body.get("custom_image") if pose_preset=="custom" else None,
                     wardrobe=wardrobe, wardrobe_reference_item=wardrobe_item, nuclear_refset=bool(body.get("_nuclear")),
                     lora_spec=lora_spec, setting_item=setting_item,
-                    face_item=face_item, pose_item=pose_item)
+                    face_item=face_item, pose_item=pose_item, hair_item=hair_item)
     try:
         passes = int(body.get("auto_refine_passes", 0))
     except Exception:
@@ -5863,6 +6062,32 @@ def build_refset_prompt(char, shot, nuclear=False):
                                      REFSET_FACE_COMMON] if x)
     return ", ".join(x for x in [character_description(char),
                                  shot_prompt, REFSET_COMMON] if x)
+
+def reference_copy_prompt(body):
+    """Full prompt for one reference shot exactly as generation
+    builds it (character description + edited shot instructions +
+    common/nuclear blocks), for copy-to-clipboard use elsewhere
+    (e.g. NightCafe) while Persona's own generator catches up.
+    Same SFW allowlist/sanitizing as a real reference render."""
+    char_id = str(body.get("character_id") or "")
+    char = next((c for c in load_characters()
+                 if c.get("id") == char_id), None)
+    if not char:
+        raise LookupError("character not found")
+    sh = body.get("shot") if isinstance(body.get("shot"), dict) else {}
+    prompt = str(sh.get("prompt") or "").strip()[:1000]
+    if not prompt:
+        raise ValueError("That shot has no instructions to copy.")
+    label = str(sh.get("label") or "Shot")[:80]
+    sid = re.sub(r"[^A-Za-z0-9_-]+", "-",
+                 str(sh.get("id") or label)).strip("-")[:40] or "shot"
+    fmt = sh.get("format") if sh.get("format") in (
+        "portrait", "square", "landscape") else "portrait"
+    shot = {"id": sid, "label": label, "prompt": prompt, "format": fmt}
+    nuclear = body.get("nuclear", True) is not False
+    return {"prompt": build_refset_prompt(char, shot, nuclear),
+            "negative": build_refset_negative(char, shot, nuclear),
+            "label": label, "nuclear": nuclear}
 
 def _refset_manifest(d):
     mf = d / "manifest.json"
@@ -6749,6 +6974,116 @@ def seed_example_character():
     return True
 
 
+# --- Default seed assets (v0.21.3) ---
+# Eleven SFW starter references (one fictional redhead model across
+# hairstyles / outfits / settings) ship in examples/default-assets/
+# so Hair, Wardrobe, and Settings bundles work out of the box. Each
+# image joins all three bundles: the same photo is a hairstyle
+# reference, an outfit reference, and a setting reference. Fresh
+# installs seed them onto the example character (Maia) automatically;
+# existing libraries are never touched on update -- Admin ->
+# "Import default assets" adds them to a chosen character instead,
+# idempotently (matched by slug, never duplicated). Provenance:
+# generated by the project owner on NightCafe (p-image-2) from
+# text-only prompts with no input/reference images; NightCafe's
+# terms transfer IP in delivered artwork to the creator for
+# personal or commercial use. See examples/default-assets/PROVENANCE.md.
+DEFAULT_ASSETS_DIR = ROOT / "examples" / "default-assets"
+DEFAULT_ASSET_KINDS = ("hair", "wardrobe", "settings")
+DEFAULT_ASSETS = [
+    ("default-mansion-patio-dance.webp", "Mansion patio dance", "braided pigtails, copper-red hair", "white half-formal sundress", "mansion lawn patio with marble columns, event tent and gazebo, live band"),
+    ("default-beach-sundress.webp", "Beach sundress", "loose side braid, copper-red hair", "teal sundress and straw hat", "sandy beach at golden hour, ocean behind"),
+    ("default-forest-flannel.webp", "Forest flannel", "high ponytail, copper-red hair", "green flannel shirt, jeans and hiking boots", "forest trail with tall pine trees"),
+    ("default-city-blazer.webp", "City blazer", "sleek straight layers, copper-red hair", "black blazer, white top and dark jeans", "city sidewalk at dusk, storefronts and streetlights"),
+    ("default-suburban-sweater.webp", "Suburban sweater", "soft waves, copper-red hair", "cream cable-knit sweater and jeans", "quiet suburban street, houses and lawns, afternoon light"),
+    ("default-ballroom-gown.webp", "Ballroom gown", "elegant updo with loose curls, copper-red hair", "floor-length emerald evening gown", "grand ballroom with chandeliers"),
+    ("default-club-sequins.webp", "Club sequins", "voluminous curls, copper-red hair", "sequined burgundy cocktail dress", "dance club with purple and blue lights"),
+    ("default-cafe-cardigan.webp", "Cafe cardigan", "messy bun, copper-red hair", "mustard cardigan and scarf", "cozy cafe interior, window light, coffee cup"),
+    ("default-library-turtleneck.webp", "Library turtleneck", "low side braid, copper-red hair", "burgundy turtleneck and plaid skirt", "old library with tall bookshelves"),
+    ("default-winter-coat.webp", "Winter coat", "loose copper-red hair under a knit beanie", "long wool coat and gloves", "snowy park with falling snowflakes"),
+    ("default-garden-party.webp", "Garden party", "half-up copper-red hair with flowers woven in", "floral midi dress", "garden with string lights at dusk"),
+]
+
+def import_default_assets(char_id=None):
+    """Import shipped default assets and attach to a character's
+    Hair/Wardrobe/Settings bundles. Idempotent by slug. Returns a
+    summary dict. Raises LookupError if no character to attach to."""
+    chars = load_characters()
+    char = next((c for c in chars if c.get("id") == char_id), None)         or (chars[0] if chars and not char_id else None)
+    if not char:
+        raise LookupError("Create a character first, then import the "
+                          "default assets onto her bundles.")
+    missing = [f for f, *_ in DEFAULT_ASSETS
+               if not (DEFAULT_ASSETS_DIR / f).exists()]
+    if missing:
+        raise ValueError("Default asset files are missing from this "
+                         "install: " + ", ".join(missing))
+    gallery = load_gallery()
+    by_slug = {(i.get("default_asset") or {}).get("slug"): i
+               for i in gallery if isinstance(i.get("default_asset"), dict)}
+    imported, ids = 0, []
+    for fname, label, hair, wardrobe, setting in DEFAULT_ASSETS:
+        slug = Path(fname).stem
+        item = by_slug.get(slug)
+        if not item:
+            item = import_image((DEFAULT_ASSETS_DIR / fname).read_bytes(),
+                                fname, "sfw")
+            imported += 1
+            items = load_gallery()
+            for it in items:
+                if it.get("id") == item["id"]:
+                    it["character"] = {"name": "Default asset", "age": 28}
+                    it["setting"] = {"scene": setting}
+                    it["prompt"] = (f"{label}: {hair}; wearing {wardrobe}; "
+                                    f"{setting}")
+                    it["default_asset"] = {
+                        "slug": slug, "label": label, "hair": hair,
+                        "wardrobe": wardrobe, "setting": setting,
+                        "source": "NightCafe p-image-2, text-only prompt; "
+                                  "IP transferred to creator under "
+                                  "NightCafe terms (see PROVENANCE.md)"}
+                    it["example"] = True
+            save_gallery(items)
+        ids.append(item["id"])
+    gallery_ids = {i.get("id") for i in load_gallery()}
+    library = sanitize_asset_library(char.get("asset_library"), gallery_ids)
+    attached = 0
+    for kind in DEFAULT_ASSET_KINDS:
+        for iid in ids:
+            if iid not in library[kind]:
+                library[kind].append(iid)
+                attached += 1
+    if attached:
+        char["asset_library"] = library
+        with characters_lock:
+            items = load_characters()
+            for idx, old in enumerate(items):
+                if old.get("id") == char["id"]:
+                    char["updated_at"] = int(time.time())
+                    items[idx] = char
+                    save_characters(items)
+                    break
+    CONFIG["default_assets_seeded"] = True
+    save_config()
+    return {"character_id": char["id"], "character_name": char.get("name"),
+            "total": len(DEFAULT_ASSETS), "imported": imported,
+            "already_present": len(DEFAULT_ASSETS) - imported,
+            "attached": attached,
+            "kinds": list(DEFAULT_ASSET_KINDS)}
+
+def seed_default_assets():
+    """Fresh installs only (called right after Maia seeds): attach
+    the default assets to the example character. Existing libraries
+    use Admin -> Import default assets; never auto-touched."""
+    if CONFIG.get("default_assets_seeded"):
+        return False
+    chars = load_characters()
+    if not chars:
+        return False
+    result = import_default_assets(chars[0]["id"])
+    return result["total"] > 0
+
+
 
 # --- Update version checking (v0.19.3) ---
 # Release zips are named local-photoreal-prototype-v<version>.zip, but the
@@ -7063,6 +7398,19 @@ class Handler(BaseHTTPRequestHandler):
                             "quality_presets": QUALITY_PRESETS,
                             "engine": engine_mode_payload(),
                             "update": update_payload()})
+            return
+        if path == "/api/admin/provenance":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                record = lookup_provenance((qs.get("id") or [""])[0])
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            if not record:
+                self.send_json({"found": False, "message":
+                    "No local record for that ID. It was not generated "
+                    "by this install (or the sidecar was deleted)."})
+                return
+            self.send_json({"found": True, "record": record})
             return
         if path == "/api/update/check":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -7858,6 +8206,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/sculpt/clean-pipeline/cancel":
             self.send_json(cancel_clean_pipeline()); return
+        if path == "/api/sculpt/reference-set/copy-prompt":
+            try:
+                self.send_json(reference_copy_prompt(body))
+            except LookupError:
+                self.send_json({"error": "character not found"}, code=404)
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400)
+            return
         if path == "/api/sculpt/reference-set/start":
             try:
                 result = start_reference_set(body)
@@ -7897,6 +8253,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(result); return
         if path == "/api/generate/cancel":
             self.send_json(cancel_generation(body.get("reason") or "user"))
+            return
+        if path == "/api/admin/import-default-assets":
+            try:
+                result = import_default_assets(body.get("character_id") or None)
+            except LookupError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            except ValueError as e:
+                self.send_json({"error": str(e)}, code=400); return
+            self.send_json({"result": result, "message":
+                f"Default assets ready on {result['character_name']}: "
+                f"{result['imported']} imported, "
+                f"{result['already_present']} already present; "
+                "Hair/Wardrobe/Settings bundles updated."})
             return
         if path == "/api/admin/force-reset-generation":
             self.send_json(force_reset_generation())
@@ -8099,6 +8468,8 @@ if __name__ == "__main__":
     try:
         if seed_example_character():
             print("Seeded example character Maia (SFW) for first run.")
+            if seed_default_assets():
+                print("Seeded 11 default Hair/Wardrobe/Settings assets.")
     except Exception as e:
         print("Example character seeding skipped:", e)
     port = int(CONFIG.get("port", 8765))

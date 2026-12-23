@@ -189,6 +189,41 @@ Nothing optional is downloaded silently, ever.
 
 ## Version history (newest first)
 
+## Version 0.21.3 Default seed assets + Hair bundle + provenance IDs
+
+Eleven SFW starter references ship in `examples/default-assets/`
+(one fictional redhead across hairstyles, outfits, and settings;
+NightCafe p-image-2, text-only prompts, IP transferred to the
+creator under NightCafe's terms — see `PROVENANCE.md` there).
+A new **Hair** bundle joins Wardrobe/Settings/Poses/Faces, and each
+default image seeds Hair + Wardrobe + Settings at once: fresh
+installs get them on Maia automatically, existing libraries import
+them from **Admin -> Import default assets** (idempotent, never
+duplicated, never auto-touched on update). **Use this hair** locks
+Generate to a hairstyle reference.
+
+Every Persona generation also carries a disclosed anonymized
+provenance ID (`omnius-prov-v1-…`) embedded in the file metadata,
+with the ID mapping kept local (`data/provenance.jsonl`); the salt
+lives only in `config.json` and is never exported. Admin explains
+it and resolves IDs locally. Your ownership covers good behavior
+and bad behavior, act accordingly. Proof: badge **v0.21.3**,
+Gallery -> Hair shows 11 defaults (fresh) or Admin import adds
+them; generate an image and its PNG metadata carries
+`Omnius-Provenance`.
+
+## Version 0.21.2 Reference shot rows + Copy prompt
+
+Sculpt reference shots get a proper header row: checkbox left,
+label left-aligned on one line, **Copy prompt** button at the
+right end. (The old rows stretched each checkbox full-width,
+squeezing labels to the right where they wrapped.) Copy prompt
+copies the full prompt exactly as Persona would generate it —
+character description included, your edits and the Nuclear
+toggle honored — for use in other generators. Proof: badge
+**v0.21.2**, shot labels on one line at the left, Copy prompt
+buttons at the right.
+
 ## Version 0.21.1 Omnius family brand
 
 Persona wears the new Omnius family mark: gold hypercube frame +

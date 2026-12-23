@@ -7,8 +7,12 @@ exactly what each feature needs, what is optional, how big the
 optional downloads are, and what license each piece carries.
 
 **The Persona app itself is tiny:** Python 3 standard library only,
-no pip installs, about 2 MB. Everything heavy is an engine or model
-*you* choose to add. Nothing optional is ever downloaded silently.
+no pip installs, about 2 MB plus ~0.5 MB of bundled default seed
+assets (eleven SFW Hair/Wardrobe/Settings starter references in
+`examples/default-assets/`, with provenance note). Everything heavy
+is an engine or model *you* choose to add. Nothing optional is ever
+downloaded silently. Provenance ID stamping is built in (stdlib,
+no download, no network): a local sidecar file only.
 
 ## Local tiers
 
@@ -110,6 +114,6 @@ would encumber your characters.
 | Krea-class generation | Remote GPU | 24 GB class | ~20 GB models |
 | Voice / video / image-to-3D | Remote GPU | 24–80 GB | varies, budget 60–100 GB total |
 
-*Last updated 2026-12-22 (v0.21.0). Prices are indicative; provider
+*Last updated 2026-12-22 (v0.21.3). Prices are indicative; provider
 terms and model licenses are the source of truth — read them before
 spending or sharing.*

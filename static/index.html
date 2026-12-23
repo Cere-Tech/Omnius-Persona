@@ -24,6 +24,10 @@
   @media(max-width:900px){main{grid-template-columns:1fr}}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
   label{display:block;font-size:13px;color:var(--mut);margin:12px 0 5px}
+  .refShotHead{display:flex;gap:8px;align-items:center;margin:12px 0 5px;text-align:left}
+  .refShotHead input[type=checkbox]{width:auto;flex:0 0 auto;margin:0}
+  .refShotHead b{white-space:nowrap;text-align:left}
+  .refShotHead .refCopyBtn{margin-left:auto;flex:0 0 auto;padding:5px 10px;font-size:12px}
   input,select,textarea{width:100%;background:#12141a;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:9px}
   textarea{min-height:96px;resize:vertical}
   .row{display:flex;gap:8px}.row>*{flex:1}
@@ -316,7 +320,7 @@
     <div class="row"><div><label>LoRA strength <span id="loraStrengthVal">85%</span></label>
     <input id="loraStrength" type="range" min="0" max="150" step="5" value="85"></div></div>
     <p class="mut" id="loraStatus">Load a saved character with a LoRA file (Gallery → LoRAs to upload/train) to enable this. LoRA identity stacks with pose/wardrobe/setting/face locks; same LoRA in SFW and adult mode keeps the same person. ComfyUI must see the same filename in its models/loras folder.</p>
-    <div class="spec" id="assetRefStatus">Asset references: none selected. Pick them in Gallery → Wardrobe / Settings / Poses / Faces with “Use this …”.</div>
+    <div class="spec" id="assetRefStatus">Asset references: none selected. Pick them in Gallery → Wardrobe / Hair / Settings / Poses / Faces with “Use this …”.</div>
     <div class="row" style="margin-top:6px"><button class="secondary" id="clearAssetRefs" type="button">Clear asset references</button><button class="secondary" type="button" onclick="setSection('gallery')">Open Gallery asset library</button></div>
     <p class="mut">“Keep hands away from face” adds hands-down / face-fully-visible wording and blocks hands, hats, or hair covering the face — shown in the prompt preview. “Vary pose” rotates a pose phrase per image (arms at sides, hands in pockets, holding a coffee cup, arms crossed, hand on hip, walking toward camera, leaning on a wall, sitting relaxed) so batches and Continuous don't settle into one pose rut; the status line names the current pose.</p>
     <div class="row"><div><label>Auto-refine passes after each image</label>
@@ -361,13 +365,14 @@
 
     <div class="section" id="section-gallery">
       <h2>Gallery — asset library</h2>
-      <p class="mut">Generate makes images; Gallery curates what she is made from. Second-row tabs are per-character bundles: <b>LoRAs</b> (training set), <b>Wardrobe</b>, <b>Settings</b>, <b>Poses</b>, <b>Faces</b>, then Favorites and Uploads. Tick images anywhere, choose a bundle below, and add them. “Use this …” sends that asset into Generate, where locks stack.</p>
+      <p class="mut">Generate makes images; Gallery curates what she is made from. Second-row tabs are per-character bundles: <b>LoRAs</b> (training set), <b>Wardrobe</b>, <b>Hair</b>, <b>Settings</b>, <b>Poses</b>, <b>Faces</b>, then Favorites and Uploads. Tick images anywhere, choose a bundle below, and add them. “Use this …” sends that asset into Generate, where locks stack.</p>
       <label>Asset-library character</label>
       <select id="assetCharacter"></select>
       <label>Add selected images to bundle</label>
       <div class="row"><select id="assetKind">
         <option value="loras">LoRAs — training set</option>
         <option value="wardrobe">Wardrobe</option>
+        <option value="hair">Hair</option>
         <option value="settings">Settings</option>
         <option value="poses">Poses</option>
         <option value="faces">Faces</option>
@@ -559,6 +564,14 @@
       <label>Update UI / restart dashboard</label>
       <div class="row"><button class="secondary" id="dashboardRestart">Update UI / restart dashboard</button></div>
       <p class="mut">Installing an update now does this automatically after its success popup. Use this button any time you want to restart manually: it closes this dashboard's black window and relaunches it for you, the page reloads itself, and the version badge shows the new version. ComfyUI keeps running either way. (Manual alternative: close the dashboard black window, run <b>start_prototype.bat</b> again, then refresh the page.)</p>
+    <label>Default assets (Hair / Wardrobe / Settings)</label>
+    <p class="mut">Eleven SFW starter references ship with Persona (one fictional redhead across hairstyles, outfits, and settings). Fresh installs seed them onto Maia automatically. Existing libraries are never touched on update — import them here onto a character's Hair, Wardrobe, and Settings bundles. Safe to press twice: already-imported assets are matched, not duplicated.</p>
+    <div class="row"><select id="defaultAssetsCharacter" style="flex:1"></select><button class="secondary" id="defaultAssetsImport" type="button" style="flex:0 0 auto">Import default assets</button></div>
+    <div class="spec" id="defaultAssetsStatus">Not imported this session.</div>
+    <label>Provenance — generation IDs (disclosed, local only)</label>
+    <p class="mut">Every image Persona generates carries an anonymized provenance ID (<code>omnius-prov-v1-…</code>) embedded in its file metadata. It is a one-way hash of this install + timestamp, keyed by a secret salt that lives only in <code>config.json</code> — never shown here, never exported. The ID-to-image mapping (<code>data/provenance.jsonl</code>) never leaves this computer: self-hosted Persona has no backend and phones home to no one. Your ownership covers good behavior and bad behavior — if authorities ever ask about illegal content, this install can resolve its own IDs; Omnius will not be a shield. Honest limit: metadata can be stripped by screenshots or re-encoding; a robust invisible watermark needs server-side tooling and is planned for the hosted front-end, not faked here.</p>
+    <div class="row"><input id="provenanceLookupId" placeholder="omnius-prov-v1-…" autocomplete="off" spellcheck="false" style="flex:1"><button class="secondary" id="provenanceLookupBtn" type="button" style="flex:0 0 auto">Look up ID</button></div>
+    <div class="spec" id="provenanceLookupStatus">Paste a provenance ID from an image's metadata to resolve it against this install's local record.</div>
     <label>Image engine (ComfyUI)</label>
     <div class="row" style="margin-bottom:8px">
       <button class="secondary" id="engineModeLocal">Local (this laptop)</button>
@@ -716,6 +729,7 @@
     <div class="row" style="margin-bottom:8px">
       <button class="secondary" id="tabLoras" onclick="setTab('loras')">LoRAs</button>
       <button class="secondary" id="tabWardrobe" onclick="setTab('wardrobe')">Wardrobe</button>
+      <button class="secondary" id="tabHair" onclick="setTab('hair')">Hair</button>
       <button class="secondary" id="tabSettings" onclick="setTab('settings')">Settings</button>
       <button class="secondary" id="tabPoses" onclick="setTab('poses')">Poses</button>
       <button class="secondary" id="tabFaces" onclick="setTab('faces')">Faces</button>
@@ -825,7 +839,7 @@ const presetDefs = {
 };
 let spec = {}, presets = {}, locked = false, mode = "adult", galleryItems = [], referenceId = null;
 let currentTab = "gallery", currentPage = 1, totalPages = 1;
-let generateMode = "character", settingReferenceId = null, faceReferenceId = null, poseReferenceId = null, assetLabels = {};
+let generateMode = "character", settingReferenceId = null, faceReferenceId = null, poseReferenceId = null, hairReferenceId = null, assetLabels = {};
 let currentSection = "characters", modifiedFilter = "all", lastEngineStatus = "checking…", editMode = "image";
 let engineMode = "local", remoteSessionStartedAt = null, remoteHourlyRate = 0, engineFieldsLoaded = false;
 let remoteBalance = null; // last balance payload from server + fetchedAt, for live estimate
@@ -836,7 +850,7 @@ let jarvisState = null, jarvisLastStatus = null, jarvisFieldsLoaded = false;
 const $ = id => document.getElementById(id);
 const pick = a => a[Math.floor(Math.random()*a.length)];
 const esc = t => String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const PAGE_VERSION = "0.21.1";
+const PAGE_VERSION = "0.21.2";
 window.addEventListener("error", e=>{
   const el = document.getElementById("status");
   if(el) el.textContent = "Page error: " + (e.message||"unknown") + " — try refreshing; if it persists, restart the dashboard (close its black window, run start_prototype.bat) and refresh.";
@@ -1681,13 +1695,32 @@ if(typeof globalThis!=="undefined") globalThis.__sculptTest={parseGLB, getDiag:(
 
 // ---- Reference-set queue (v0.20.5) ----
 let refsetPoll = null, refsetProgressState = null, refsetProgressDismissed = null;
+async function copyRefShotPrompt(i){
+  const btn=$("refsetCopy"+i); const orig=btn?btn.textContent:"Copy prompt";
+  try{
+    const r=await fetch("/api/sculpt/reference-set/copy-prompt",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({character_id:$("sculptCharacter").value,
+        shot:{id:$("refsetId"+i).value,label:$("refsetLabel"+i).value,
+              prompt:$("refsetPrompt"+i).value,format:$("refsetFormat"+i).value},
+        nuclear:$("refsetNuclear")?$("refsetNuclear").checked:true})});
+    const d=await r.json(); if(!r.ok||d.error) throw new Error(d.error||("HTTP "+r.status));
+    try{ await navigator.clipboard.writeText(d.prompt); }
+    catch(e){ const ta=document.createElement("textarea"); ta.value=d.prompt;
+      ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta);
+      ta.select(); document.execCommand("copy"); ta.remove(); }
+    if(btn) btn.textContent="Copied \u2713";
+    $("refsetStatus").textContent="Copied the full "+($("refsetLabel"+i).value||"shot")+" prompt (character description included) — paste it anywhere.";
+  }catch(e){ if(btn) btn.textContent="Copy failed";
+    $("refsetStatus").textContent="Copy prompt failed: "+e.message; }
+  if(btn) setTimeout(()=>{btn.textContent=orig;},1800);
+}
 async function loadRefSet(){
   const id=$("sculptCharacter").value; const box=$("refsetShots"); if(!box) return;
   try{
     const r=await fetch(`/api/sculpt/reference-set?character_id=${encodeURIComponent(id)}`);
     const d=await r.json();
     if(!box.dataset.loaded){
-      box.innerHTML=(d.default_shots||[]).map((sh,i)=>`<div style="margin:6px 0"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="refsetOn${i}" checked> <b>${esc(sh.label)}</b></label><textarea id="refsetPrompt${i}" rows="2" style="width:100%">${esc(sh.prompt)}</textarea><input type="hidden" id="refsetId${i}" value="${esc(sh.id)}"><input type="hidden" id="refsetLabel${i}" value="${esc(sh.label)}"><input type="hidden" id="refsetFormat${i}" value="${esc(sh.format)}"></div>`).join("");
+      box.innerHTML=(d.default_shots||[]).map((sh,i)=>`<div style="margin:6px 0"><div class="refShotHead"><input type="checkbox" id="refsetOn${i}" checked aria-label="Include ${esc(sh.label)}"> <b>${esc(sh.label)}</b><button type="button" class="secondary refCopyBtn" id="refsetCopy${i}" title="Copy the full prompt for this shot (character description included, exactly as Persona would generate it) to use elsewhere" onclick="copyRefShotPrompt(${i})">Copy prompt</button></div><textarea id="refsetPrompt${i}" rows="2" style="width:100%">${esc(sh.prompt)}</textarea><input type="hidden" id="refsetId${i}" value="${esc(sh.id)}"><input type="hidden" id="refsetLabel${i}" value="${esc(sh.label)}"><input type="hidden" id="refsetFormat${i}" value="${esc(sh.format)}"></div>`).join("");
       box.dataset.loaded="1"; box.dataset.count=(d.default_shots||[]).length;
     }
     sculptAllSets = d.all_sets || []; renderSculptRight();
@@ -2143,6 +2176,9 @@ function renderAssignOptions(){
   const ac=$("assetCharacter");
   if(ac){ const keepA=ac.value; ac.innerHTML=$("assignCharacter").innerHTML;
     ac.value=(keepA && characters.some(c=>c.id===keepA))?keepA:(want||""); }
+  const dc=$("defaultAssetsCharacter");
+  if(dc){ const keepD=dc.value; dc.innerHTML=$("assignCharacter").innerHTML;
+    dc.value=(keepD && characters.some(c=>c.id===keepD))?keepD:(want||""); }
   updateSelectionBar(); renderLoraStatus();
 }
 function updateSelectionBar(){
@@ -2462,6 +2498,7 @@ async function importImageFile(){
 function assetCharacterId(){ return $("assetCharacter")?.value || loadedCharacterId || selectedCharacterId || ""; }
 function assetUseButtons(i){
   if(currentTab==="wardrobe") return `<div class="galleryBtns"><button onclick="useAsset('wardrobe','${i.id}')">Use this wardrobe</button><button class="secondary" onclick="removeAsset('${i.id}')">Remove from bundle</button></div>`;
+  if(currentTab==="hair") return `<div class="galleryBtns"><button onclick="useAsset('hair','${i.id}')">Use this hair</button><button class="secondary" onclick="removeAsset('${i.id}')">Remove from bundle</button></div>`;
   if(currentTab==="settings") return `<div class="galleryBtns"><button onclick="useAsset('settings','${i.id}')">Use this setting</button><button class="secondary" onclick="removeAsset('${i.id}')">Remove from bundle</button></div>`;
   if(currentTab==="poses") return `<div class="galleryBtns"><button onclick="useAsset('poses','${i.id}')">Use this pose</button><button class="secondary" onclick="extractSkeleton('${i.id}',this)">${i.skeleton_file?"Re-extract skeleton":"Extract skeleton"}</button><button class="secondary" onclick="removeAsset('${i.id}')">Remove</button></div>`;
   if(currentTab==="faces") return `<div class="galleryBtns"><button onclick="useAsset('faces','${i.id}')">Use this face</button><button class="secondary" onclick="removeAsset('${i.id}')">Remove from bundle</button></div>`;
@@ -2471,10 +2508,11 @@ function assetUseButtons(i){
 function renderAssetRefStatus(){
   const parts=[];
   if(wardrobeReferenceId) parts.push("wardrobe: "+(assetLabels.wardrobe||"selected"));
+  if(hairReferenceId) parts.push("hair: "+(assetLabels.hair||"selected"));
   if(settingReferenceId) parts.push("setting: "+(assetLabels.settings||"selected"));
   if(poseReferenceId) parts.push("pose: "+(assetLabels.poses||"selected"));
   if(faceReferenceId) parts.push("face/expression: "+(assetLabels.faces||"selected"));
-  const el=$("assetRefStatus"); if(el) el.textContent="Asset references: "+(parts.length?parts.join(" · "):"none selected. Pick them in Gallery → Wardrobe / Settings / Poses / Faces with “Use this …”.");
+  const el=$("assetRefStatus"); if(el) el.textContent="Asset references: "+(parts.length?parts.join(" · "):"none selected. Pick them in Gallery → Wardrobe / Hair / Settings / Poses / Faces with “Use this …”.");
 }
 function useAsset(kind,id){
   const item=galleryItems.find(i=>i.id===id); if(!item) return;
@@ -2486,8 +2524,9 @@ function useAsset(kind,id){
     if(!item.skeleton_file) $("status").textContent="Pose selected, but no skeleton extracted yet — Extract skeleton in Gallery > Poses for true pose lock; until then it is prompt guidance only.";
     else $("status").textContent="Pose selected with extracted skeleton — Generate will lock to it."; }
   if(kind==="faces") faceReferenceId=id;
+  if(kind==="hair") hairReferenceId=id;
   renderAssetRefStatus(); render();
-  if(kind!=="poses"||item.skeleton_file) $("status").textContent=`${kind[0].toUpperCase()+kind.slice(1)} reference set for Generate. Locks stack: identity/LoRA + wardrobe + setting + pose + face.`;
+  if(kind!=="poses"||item.skeleton_file) $("status").textContent=`${kind[0].toUpperCase()+kind.slice(1)} reference set for Generate. Locks stack: identity/LoRA + wardrobe + hair + setting + pose + face.`;
   setSection("generate"); window.scrollTo({top:0,behavior:"smooth"});
 }
 async function updateAssets(action, ids=null, kind=null){
@@ -2566,6 +2605,7 @@ async function refreshGallery(){
   $("tabBlended").textContent = `Blended (${c.blended ?? 0})`;
   $("tabLoras").textContent = `LoRAs (${c.loras ?? 0})`;
   $("tabWardrobe").textContent = `Wardrobe (${c.wardrobe ?? 0})`;
+  $("tabHair").textContent = `Hair (${c.hair ?? 0})`;
   $("tabSettings").textContent = `Settings (${c.settings ?? 0})`;
   $("tabPoses").textContent = `Poses (${c.poses ?? 0})`;
   $("tabFaces").textContent = `Faces (${c.faces ?? 0})`;
@@ -2577,7 +2617,7 @@ async function refreshGallery(){
   [["subAll","all"],["subAuto","auto"],["subManual","manual"]].forEach(([id,f])=>{
     $(id).style.outline = modifiedFilter===f ? "2px solid var(--acc)" : "";
   });
-  [["tabGallery","gallery"],["tabOriginals","originals"],["tabArchive","archive"],["tabFavorites","favorites"],["tabModified","modified"],["tabUploads","uploads"],["tabBlended","blended"],["tabLoras","loras"],["tabWardrobe","wardrobe"],["tabSettings","settings"],["tabPoses","poses"],["tabFaces","faces"]].forEach(([id,t])=>{
+  [["tabGallery","gallery"],["tabOriginals","originals"],["tabArchive","archive"],["tabFavorites","favorites"],["tabModified","modified"],["tabUploads","uploads"],["tabBlended","blended"],["tabLoras","loras"],["tabWardrobe","wardrobe"],["tabHair","hair"],["tabSettings","settings"],["tabPoses","poses"],["tabFaces","faces"]].forEach(([id,t])=>{
     $(id).style.outline = currentTab===t ? "2px solid var(--acc)" : "";
   });
   $("ownerFilterBar").style.display = ownerFilterActive ? "" : "none";
@@ -2594,6 +2634,7 @@ async function refreshGallery(){
     currentTab==="originals" ? "Grouped pass chains: one card per image, badge shows original → refine/detail passes. The finished keeper lives in Gallery; near-duplicate passes no longer show side by side." :
     currentTab==="loras" ? `LoRA training set for ${data.asset_character_name||"the selected character"}: only these images train her LoRA. Add/remove with checkboxes + bundle controls on the left.` :
     currentTab==="wardrobe" ? "Wardrobe bundle: outfits worn or standalone clothing. Use this wardrobe sends it to Generate's wardrobe reference lock." :
+    currentTab==="hair" ? "Hair bundle: hairstyle references. Use this hair biases Generate toward that hairstyle (style transfer + hairstyle wording); identity still comes from reference/LoRA." :
     currentTab==="settings" ? "Settings bundle: places/backgrounds, with or without a character in them. Use this setting biases Generate toward that environment." :
     currentTab==="poses" ? "Poses bundle: Use this pose locks generation to its extracted skeleton (Extract skeleton first; needs controlnet_aux on the engine)." :
     currentTab==="faces" ? "Faces bundle: expression references. Use this face biases expression; identity still comes from reference/LoRA. Expression transfer is softer than pose lock." :
@@ -2611,7 +2652,7 @@ async function refreshGallery(){
     <figure class="${i.id===referenceId?"selected":""} ${selectedImageIds.has(i.id)?"multiSelected":""}"><label class="selBox" title="Select this image (add to character, copy to keepers, or delete)"><input type="checkbox" ${selectedImageIds.has(i.id)?"checked":""} onchange="toggleImageSelection('${i.id}',this.checked)"></label><button class="favBtn ${i.favorite?"on":""}" title="${i.favorite?"Un-favorite":"Favorite"}" onclick="toggleFavorite('${i.id}',this)">${i.favorite?"★":"☆"}</button><button class="ratingBtn ${i.rating==="sfw"?"sfw":"nsfw"}" title="Currently flagged ${i.rating==="sfw"?"SFW — visible in SFW mode. Click to flag NSFW (hidden in SFW mode).":"NSFW — hidden in SFW mode. Click to flag SFW (visible in SFW mode)."}" onclick="setRating('${i.id}','${i.rating==="sfw"?"nsfw":"sfw"}')">${i.rating==="sfw"?"👁 SFW":"🙈 NSFW"}</button><img src="/images/${i.file}" alt="" onclick="openLightbox('${i.id}')">
     <figcaption>${i.character?.name||"Character"} · <b>${i.rating==="sfw"?"SFW":"NSFW"}</b> · seed ${i.seed}<br>${i.checkpoint}${i.width?`<br>${i.width}×${i.height} · ${(i.width*i.height/1e6).toFixed(1)} MP`:""}${i.duration_seconds?` · took ${fmtDuration(i.duration_seconds)}`:""}${i.reference_id?`<br>identity reference used${i.reference_crop?" (face-cropped)":""}`:""}${i.pose?`<br>pose: ${esc(i.pose)}`:""}${i.pose_preset?`<br>pose lock: ${esc(i.pose_preset)} ${Math.round((i.pose_strength??0.8)*100)}%${i.pose_lock?"":" (model missing — prompt-only)"}`:""}${i.wardrobe_text?`<br>wardrobe lock: ${esc(i.wardrobe_text)}${i.wardrobe_reference_applied?" + reference image":""}`:""}${i.upscale_factor?`<br>upscaled ${i.upscale_factor}× with ${i.upscale_model||"AI upscaler"}`:""}${i.refine_denoise?`<br>refined second pass (${Math.round(i.refine_denoise*100)}%)`:""}${i.detailed_from?`<br>face/hand detail pass`:""}${i.imported?`<br>imported image`:""}${i.blend_references?`<br>blend of two references`:""}${i.inpainted_from?`<br>region edit: ${esc(i.edit_prompt||"")}`:""}${i.character_id?`<br>assigned to ${esc(i.character_name||"character")}`:""}${i.general_mode?`<br>general mode · unassigned`:""}${i.lora?`<br>LoRA ${esc(i.lora.filename)} v${i.lora.version||"?"} ${Math.round((i.lora.strength??0.85)*100)}%`:""}${(i.pass_count>1)?`<br><b>${i.pass_count} passes grouped:</b> ${esc((i.pass_labels||[]).join(" → "))}`:""}${i.skeleton_file?`<br>skeleton extracted ✓`:""}<br>owner ${esc(i.owner?.username||"admin")}</figcaption>
 ${assetUseButtons(i)}<div class="galleryBtns"><button class="secondary" onclick="selectReference('${i.id}')">Use this person</button><button class="secondary" onclick="useSetting('${i.id}')">Use this setting</button></div><div class="galleryBtns"><button class="secondary" onclick="upscaleImage('${i.id}',2,this)">Upscale 2×</button><button class="secondary" onclick="upscaleImage('${i.id}',4,this)">Upscale 4×</button></div><div class="galleryBtns"><button class="secondary" onclick="refineImage('${i.id}',0.25,this)">Refine light 25%</button><button class="secondary" onclick="refineImage('${i.id}',0.45,this)">Refine strong 45%</button></div>${loadedCharacterId?`<div class="galleryBtns"><button class="secondary" onclick="setCharacterPortrait('${i.id}')">Set as character portrait</button></div>`:""}<div class="galleryBtns"><button class="secondary" onclick="setBlend('a','${i.id}')">Blend A</button><button class="secondary" onclick="setBlend('b','${i.id}')">Blend B</button></div><div class="galleryBtns"><button class="secondary" onclick="detailImage('${i.id}',this)">Detail face + hands</button><button class="secondary" title="Paint over an area and describe what should appear there" onclick="openInpaintEditor('${i.id}')">Edit region</button><button class="secondary" title="Copy this image into your keeper folder (set it in Admin). The original stays in the gallery." onclick="copyToKeepers(['${i.id}'],this)">Copy to keepers</button></div></figure>`).join("")
-    || `<p class="mut">${currentTab==="uploads" ? "No uploads yet. Use the Upload tab to import an image generated elsewhere." : currentTab==="blended" ? "No blended images yet. Pick Blend A and Blend B on two gallery images, then Generate blend in Edit (Image) or Upload." : ["loras","wardrobe","settings","poses","faces"].includes(currentTab) ? "This bundle is empty for the selected character. Tick images in any gallery tab, pick this bundle on the left, and Add selected." : "No images in this mode yet."}</p>`;
+    || `<p class="mut">${currentTab==="uploads" ? "No uploads yet. Use the Upload tab to import an image generated elsewhere." : currentTab==="blended" ? "No blended images yet. Pick Blend A and Blend B on two gallery images, then Generate blend in Edit (Image) or Upload." : ["loras","wardrobe","hair","settings","poses","faces"].includes(currentTab) ? "This bundle is empty for the selected character. Tick images in any gallery tab, pick this bundle on the left, and Add selected." : "No images in this mode yet."}</p>`;
   renderReference(); updateSelectionBar();
 }
 function toggleImageSelection(id, checked){
@@ -3509,6 +3550,7 @@ function generatePayload(blendPayload, seedValue, poseIndex=0){
     reference_id:(blendPayload||general)?null:referenceId,
     setting_reference_id:settingReferenceId,
     face_reference_id:general?null:faceReferenceId,
+    hair_reference_id:general?null:hairReferenceId,
     pose_reference_id:poseReferenceId,
     lora:{enabled:!general && $("useLora").checked, character_id:loadedCharacterId,
           strength:Number($("loraStrength").value)/100},
@@ -3718,10 +3760,28 @@ async function runGenerate(blendPayload=null){
 
 $("generalMode").addEventListener("change",e=>setGenerateMode(e.target.checked?"general":"character"));
 $("loraStrength").addEventListener("input",e=>{$("loraStrengthVal").textContent=e.target.value+"%";});
-$("clearAssetRefs").onclick=()=>{settingReferenceId=faceReferenceId=poseReferenceId=null;assetLabels={};renderAssetRefStatus();$("status").textContent="Asset references cleared (wardrobe reference unchanged — clear it in Wardrobe lock).";};
+$("clearAssetRefs").onclick=()=>{settingReferenceId=faceReferenceId=poseReferenceId=hairReferenceId=null;assetLabels={};renderAssetRefStatus();$("status").textContent="Asset references cleared (wardrobe reference unchanged — clear it in Wardrobe lock).";};
 $("assetAddBtn").onclick=()=>updateAssets("add");
 $("assetRemoveBtn").onclick=()=>updateAssets("remove",null,["loras","wardrobe","settings","poses","faces"].includes(currentTab)?currentTab:$("assetKind").value);
 $("assetCharacter").addEventListener("change",()=>{refreshGallery();});
+$("provenanceLookupBtn").onclick=async()=>{
+  const id=$("provenanceLookupId").value.trim();
+  if(!id){$("provenanceLookupStatus").textContent="Paste a provenance ID first.";return;}
+  try{ const r=await api("/api/admin/provenance?id="+encodeURIComponent(id));
+    $("provenanceLookupStatus").textContent=r.found
+      ? `Found: ${r.record.kind} generated ${new Date(r.record.created_at*1000).toLocaleString()}, file ${r.record.file}, embedded ID in file: ${r.record.embedded_id_matches?"matches":"not present (stripped or file replaced)"}.`
+      : r.message;
+  }catch(e){ $("provenanceLookupStatus").textContent="Lookup failed: "+e.message; }
+};
+$("defaultAssetsImport").onclick=async()=>{
+  const btn=$("defaultAssetsImport"); btn.disabled=true;
+  try{ const r=await api("/api/admin/import-default-assets",{method:"POST",
+      body:JSON.stringify({character_id:$("defaultAssetsCharacter").value||null})});
+    $("defaultAssetsStatus").textContent=r.message+" Find them in Gallery → Hair / Wardrobe / Settings.";
+    await refreshCharacters(); await refreshGallery();
+  }catch(e){ $("defaultAssetsStatus").textContent="Import default assets failed: "+e.message; }
+  btn.disabled=false;
+};
 $("loraTrainBtn").onclick=async()=>{
   const charId=assetCharacterId(); if(!charId){$("status").textContent="Pick a character first.";return;}
   try{ const r=await api("/api/lora/train",{method:"POST",body:JSON.stringify({

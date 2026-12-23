@@ -46,6 +46,19 @@ age assurance before public adult signup. An open format cannot be
 remotely disabled everywhere; the defense is every participating
 platform refusing flagged content.
 
+**Provenance (Chris, 2026-12-22).** Generations from hosted Omnius
+services carry an anonymized generation ID — a hash of user ID +
+timestamp + secret salt — in file metadata, plus an invisible watermark
+layer carrying the same ID. Publicly the ID looks random and reveals
+nothing; only Omnius, holding the salt, can resolve it to an account,
+and only to investigate abuse or answer lawful authority requests about
+illegal content. This is publicly disclosed, never secret tracking:
+your ownership covers good behavior and bad behavior. Omnius gives
+users portability and ownership, not a shield — if you use our tools to
+do something illegal, we will not hide you; we will help you be found
+and brought to justice. Self-hosted Persona has no Omnius backend and
+no mapping; the user's machine is the user's responsibility.
+
 
 ## Community Characters registry (future phase, design only)
 
