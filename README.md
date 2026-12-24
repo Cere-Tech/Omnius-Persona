@@ -85,7 +85,7 @@ character who is always clearly labeled as AI and SFW in public.
 
 ## Age boundaries and terms
 
-Persona is a generation tool, so its adult side sits on the strictest floor: generating characters or adult content is **21+**, and every character is a fictional adult aged 21 or older. Merely viewing or importing non-generated adult material is **18+**. SFW/general use is general use. Omnius-wide, the floors are: **AI generation is 21+**; **non-generated adult material is 18+**; and **general/SFW use has no Omnius age floor** (any age, subject to the law and any service-specific floor in the canonical terms). The canonical Terms of Service and Privacy Policy live in [Omnius Legal](https://github.com/Cere-Tech/Omnius-Legal) — if this document and Legal ever disagree, Legal wins.
+Persona is a generation tool, so its adult side sits on the strictest floor: generating adult content is **21+**, and every character is a fictional adult aged 21 or older. Merely viewing or importing non-generated adult material is **18+**. Verified SFW generated content may be any age. If publicly displayed generated content is reported as not actually SFW, it is always removed from public display pending review, and reinstated only if verified SFW. Omnius-wide, the floors are: **adult generation is 21+**; **non-generated adult material is 18+**; and **verified SFW generation and general/SFW use have no Omnius age floor** (any age, subject to the law and any service-specific floor in the canonical terms). The canonical Terms of Service and Privacy Policy live in [Omnius Legal](https://github.com/Cere-Tech/Omnius-Legal) — if this document and Legal ever disagree, Legal wins.
 
 ## The companion pipeline (roadmap)
 
