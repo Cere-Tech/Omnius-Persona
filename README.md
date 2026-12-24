@@ -4,6 +4,11 @@
 
 # Omnius Persona — own your characters
 
+**Current release: v0.21.4** (published as Latest, 2026-12-22). A fresh
+install seeds **Maia**, a fictional 28-year-old, as the default example
+character. Characters are fictional adults, 21+; the SFW switch is
+server-enforced. Documentation last audited 2026-12-23.
+
 Omnius Persona is a private, local-first character studio built to run
 **on your own machine's resources** — or to plug into **remote rendering
 hardware** when you want more power than your own computer has. The
@@ -26,6 +31,36 @@ image** after the model loads, longer for the first image; treat that
 as an estimate to benchmark on your machine, not a promise. If it runs
 out of memory or is painfully slow, use the fallback settings below —
 or switch to Remote and let rented hardware do the lifting.
+
+## Part of Omnius
+
+Persona is the character engine room of **Omnius**, a family of
+open-source tools built on shared cornerstones (stated 2026-12-23):
+**modularity, interconnectivity, and flexibility**, alongside
+ownership and portability ("you put in the work, you get to keep your
+work"), open source wherever possible, public disclosure, forks
+welcome ("Don't like the rails? Get the fork out"), designing the
+whole platform first, rewarding good-faith and small actors, extra
+fun strictly opt-in, no crypto (internal credits only), fair credit,
+provenance IDs advertised openly (ownership covers bad behavior
+too), and measure twice, cut once.
+
+The family: **Persona** (characters), **Gather** (social — "Gather
+here. Keep your connections."), **Freeport** (game store),
+**Beatstorm** (music creation), **Tephra** (AI-DJ radio),
+**SongSense** (music packets for AI), **Maxivisor** (identity / SSO /
+credits / messaging / admin modules around a hardened core),
+**Collab** (secure backend-frontend go-between, operable by AIs
+through capability-scoped, audited grants), **Vessara**
+(character-body packet layer, plus Vessara Watch video perception),
+and **Legal** (unified plain-English Terms/Privacy). Several are
+design-stage; each module must also work standalone and degrade
+gracefully without the others. A shared **Omnius Packet Protocol**
+(common envelope, capability negotiation — "announce capabilities,
+not identity" — shared timeline, scoped tokens and grants, signed
+packets) is planned to interconnect them; spec v0.1 is design-stage,
+not built. The public face of Omnius is **Ember Wilde**, an AI
+character who is always clearly labeled as AI and SFW in public.
 
 ## What it does
 
@@ -108,7 +143,7 @@ Rules that matter:
 
 Edit `config.json` and replace
 `PUT_YOUR_CHECKPOINT_FILENAME_HERE.safetensors` with the exact filename,
-for example `"lustify-v8.safetensors"` (use your actual downloaded name).
+for example `"lustify-v9.safetensors"` (use your actual downloaded name).
 Also change `adult_pin`.
 
 ### 4. Start ComfyUI in low-VRAM mode
@@ -148,9 +183,15 @@ Edit `config.json`, restart `app.py`, and try in this order:
 4. Confirm ComfyUI really started with `--lowvram` (the bat file), not the
    default launcher.
 
-Quality will drop at lower resolutions; that is the 6 GB trade-off. The
-hosted Venice path from the research report remains the fallback if local
-speed kills the fun.
+Quality will drop at lower resolutions; that is the 6 GB trade-off. If
+local speed kills the fun, the fallback is the Remote switch: rent
+rendering hardware by the hour (see REQUIREMENTS.md). One rule for any
+rented generator: it must do **SFW and NSFW in one model**, with no
+model swapping — separate models caused endless identity mismatch.
+Confirm in writing that a provider permits adult generation before
+loading credit; as of 2026-12-23 that written permission is pending
+from JarvisLabs, and SaladCloud has said yes in writing (kept as a
+fallback).
 
 ## Files
 
@@ -161,14 +202,22 @@ speed kills the fun.
   (prompt, seed, checkpoint, face spec, rating). This is your character
   continuity record; back it up if a character matters to you.
 - `start_comfyui_lowvram.bat`, `start_prototype.bat` — Windows launchers.
+- `FEATURES.md` — plain-English feature guide (current info in the
+  body, change log newest-first at the end).
+- `REQUIREMENTS.md` — honest local/remote hardware tiers, sizes, licenses.
+- `VISION.md`, `docs/design-overview.md`,
+  `docs/portable-character-format.md` — commitments, design, and the
+  open character-package spec.
+- `examples/` — Maia, the seeded default character, and the SFW
+  default seed assets with their provenance note.
 
 ## Next steps after first images
 
 1. Benchmark: time 5 images, note VRAM/RAM, decide resolution.
 2. Diversity test: create 6 characters, compare faces side by side. If they
    converge, lower CFG to ~5, reroll more axes, or try a second checkpoint.
-3. Add chat (local small quantized LLM or hosted API), then voice, then
-   video — in that order, per the research reports in the parent folder.
+3. Add chat (local small quantized LLM or hosted API; demo echo until
+   configured). Voice, then video, follow the companion pipeline above.
 
 ## Requirements at a glance (full detail: REQUIREMENTS.md)
 

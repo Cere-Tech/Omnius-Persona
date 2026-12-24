@@ -146,3 +146,14 @@ SFW portrait variant, reference image sets, LoRA file + base-model
 family, lorebook entries, pinned/summarized memory, chat transcripts,
 media index, and multi-character `.cast.zip` bundles. Extensions will
 be additive and versioned; v1 bundles must keep importing.
+
+## Relationship to Vessara and the Packet Protocol (planned)
+
+The v2 `model/` recipe direction is expected to align with
+**Vessara**, Omnius's planned character-body packet layer (canonical
+body packet plus per-consumer adapters; Persona is its first
+consumer, design-stage). Character bundles are also a natural payload
+for the planned **Omnius Packet Protocol** (common envelope,
+capability negotiation, signed packets; spec v0.1 design-stage).
+Neither changes v1: bundles stay plain, portable files that work
+with no Omnius service running.

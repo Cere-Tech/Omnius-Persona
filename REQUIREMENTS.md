@@ -75,7 +75,11 @@ trained LoRAs home every session; a zero balance can delete the box.
 
 **Adult-use note:** if you generate adult content, confirm in
 writing that your provider permits it *before* loading credit.
-Several well-known GPU clouds ban it in their terms.
+Several well-known GPU clouds ban it in their terms. The rented
+generator must do **SFW and NSFW in one model**, no swapping
+(separate models caused endless identity mismatch). Status as of
+2026-12-23: written adult-use permission is pending from
+JarvisLabs; SaladCloud has said yes in writing (fallback).
 
 ## Optional packs
 
@@ -114,6 +118,7 @@ would encumber your characters.
 | Krea-class generation | Remote GPU | 24 GB class | ~20 GB models |
 | Voice / video / image-to-3D | Remote GPU | 24–80 GB | varies, budget 60–100 GB total |
 
-*Last updated 2026-12-22 (v0.21.3). Prices are indicative; provider
+*Last updated 2026-12-23 (documentation audit; current release
+v0.21.4, published as Latest 2026-12-22). Prices are indicative; provider
 terms and model licenses are the source of truth — read them before
 spending or sharing.*

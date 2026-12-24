@@ -25,6 +25,27 @@ access.
 - **Transparent by default.** The format spec, what a bundle contains,
   what leaves the device, and known limitations are documented here in
   the open.
+- **Omnius cornerstones (2026-12-23).** Modularity,
+  interconnectivity, and flexibility, alongside ownership/portability,
+  open source wherever possible, public disclosure, forks welcome,
+  designing the whole platform first, rewarding good-faith and small
+  actors, extra fun strictly opt-in, no crypto (internal credits
+  only), fair credit, provenance IDs advertised openly, and measure
+  twice, cut once. Persona is the character engine room; siblings are
+  Gather (social), Freeport (game store), Beatstorm (music creation),
+  Tephra (AI-DJ radio), SongSense (music packets for AI), Maxivisor
+  (identity/SSO/credits/messaging/admin modules around a hardened
+  core), Collab (secure backend-frontend go-between, AI-operable via
+  capability-scoped audited grants), Vessara (character-body packet
+  layer plus Vessara Watch video perception), and Legal (unified
+  plain-English Terms/Privacy). Several are design-stage; Persona
+  works standalone regardless.
+- **Planned interconnect (design-stage).** A shared Omnius Packet
+  Protocol — common envelope, capability negotiation ("announce
+  capabilities, not identity"), shared timeline, Maxivisor scoped
+  tokens, Collab grants, signed packets — is planned (spec v0.1) so
+  modules can exchange characters, media, and jobs without lock-in.
+  Not built; nothing in Persona depends on it today.
 
 ## Roadmap sketch
 

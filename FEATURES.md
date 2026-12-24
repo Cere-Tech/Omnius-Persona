@@ -25,7 +25,7 @@ presence. The character is the product).
 > `omnius-studio-v<version>.zip`; the updater accepts both names, and
 > manual update zips are recognized by the version inside them) — so downloads from different days can always
 > be told apart.
-> **Last updated: 2026-12-22**
+> **Last updated: 2026-12-23** (documentation audit; version described unchanged)
 
 ## License
 
@@ -67,8 +67,8 @@ library where keepers are curated into per-character bundles. Controls live on t
 the right shows whatever that tab works with (character cards, the
 image gallery, or account results). The header always shows the engine
 status, the current version, a **Local Enabled / Remote Enabled**
-button that flips the image engine between this laptop and a rented
-box, and the SFW/adult switch (see below), so those are reachable
+button that flips the image engine between your own machine and a
+rented box, and the SFW/adult switch (see below), so those are reachable
 from anywhere. A status line tells you in plain
 words what is happening or what went wrong. A small footer under
 every tab carries the shiny official bits: **© 2026 CereTech ·
@@ -216,7 +216,7 @@ loop runs in the studio itself, so closing the browser tab doesn't
 orphan it. Flipping the SFW switch mid-run applies from the next
 image.
 
-**Warning:** there is deliberately no count cap. On your own laptop
+**Warning:** there is deliberately no count cap. On your own machine
 that just means electricity; on a rented remote engine it also means
 money until you stop it.
 
@@ -230,7 +230,7 @@ to keeper folder**, or use **Copy to keepers** on one image. Files are
 *copied* with readable names — originals stay in the gallery. Point
 the folder somewhere backed up (a synced folder, a second drive) and
 your stunners survive anything that happens to the studio or the
-laptop. SFW mode refuses to copy adult-flagged images.
+machine. SFW mode refuses to copy adult-flagged images.
 
 ### Character packages — portable, ownable characters
 
@@ -296,8 +296,9 @@ questions asked. Characters, gallery, and every
 button stay exactly the same — only the address jobs are sent to
 changes. Finished images download back into your local gallery.
 
-**What it's for:** a laptop GPU (this studio was built and tuned on
-6 GB of video memory) runs today's model well, but newer, better model
+**What it's for:** a modest GPU (the defaults are tuned for the
+6 GB VRAM class; see REQUIREMENTS.md) runs today's model well, but
+newer, better model
 families and video need 16–24 GB. Renting that by the hour for a
 session — generate a batch, stop the box — is far cheaper than buying
 it. Remote is also where instruction-based editing ("add a hat" in
@@ -305,7 +306,7 @@ words, no painting), character training files, and eventually video
 will live.
 
 **How it works, plainly:** rent the box, start the engine there, open
-a private tunnel from your laptop to it (the engine has no login of
+a private tunnel from your machine to it (the engine has no login of
 its own, so it must never face the open internet), paste the tunnel
 address into Admin, test the connection, flip to Remote. A **cost
 ticker** shows elapsed time × your hourly rate as a reminder — by
@@ -684,11 +685,15 @@ you're building a tool that loads characters, Maia is your test file.
 - **Anatomy is a lottery** on local models (see Quality). Generate
   plenty, delete mutants, keep stunners.
 - **Packages carry one portrait**, not a gallery (planned upgrade).
-- **Knowledge files are text-only** for now (no PDF yet), and are
-  searched/stored rather than "read" until chat arrives.
+- **Knowledge files are text-only** for now (no PDF yet). Chat is
+  built (bring your own model; demo echo until configured), and
+  knowledge files ground it.
 - **Remote needs a rented box you arrange**, including checking the
   provider's rules; nothing remote is pre-configured or billed by the
-  studio.
+  studio. The rented generator must do SFW and NSFW in **one model**
+  (no swapping — separate models broke identity). Adult-use
+  permission in writing is pending from JarvisLabs as of 2026-12-23;
+  SaladCloud has said yes in writing and is the fallback.
 - **Model licences:** community checkpoints are typically
   private/non-commercial. Fine for a private studio; a paid public
   service would need models whose terms allow it.
@@ -701,6 +706,27 @@ better *on average*, not hit-or-miss; and an unbreakable commitment to
 open source — including, if this is broadly adopted, investing in
 hardware to train models from scratch and releasing them openly for
 the community. See `VISION.md` in the repo.
+
+Persona is one module of **Omnius**, whose cornerstones (stated
+2026-12-23) are **modularity, interconnectivity, and flexibility**,
+alongside ownership/portability ("you put in the work, you get to keep
+your work"), open source wherever possible, public disclosure, forks
+welcome ("Don't like the rails? Get the fork out"), designing the
+whole platform first, rewarding good-faith and small actors, extra
+fun strictly opt-in, no crypto (internal credits only), fair credit,
+provenance IDs advertised openly, and measure twice, cut once. The
+family — Persona (characters), Gather (social), Freeport (game
+store), Beatstorm (music creation), Tephra (AI-DJ radio), SongSense
+(music packets for AI), Maxivisor (identity/SSO/credits/messaging/
+admin), Collab (secure backend-frontend go-between), Vessara
+(character-body packets and video perception), and Legal (unified
+plain-English Terms/Privacy) — is partly design-stage, and every
+module must work standalone. A shared **Omnius Packet Protocol**
+(common envelope, capability negotiation, shared timeline, scoped
+tokens/grants, signed packets) is planned to interconnect them;
+spec v0.1 is design-stage, not built. Omnius's public face is
+**Ember Wilde**, an AI character, always clearly labeled AI and SFW
+in public.
 
 **Planned, not built:** a Community Characters registry — browse free
 public characters from a GitHub-hosted manifest and one-click import
@@ -715,7 +741,7 @@ not have to do every stage, and you can stop at any stage with a
 character who is already yours. Each stage adds one layer to the same
 portable character package, so nothing is thrown away as she grows:
 face first, then voice, then personality, then body, then presence.
-Statuses are honest as of v0.20.7: **Built** means it works in the app
+Statuses are honest as of v0.21.4 (audited 2026-12-23): **Built** means it works in the app
 today, **Design** means it is specified but not built, **Future** means
 the direction is chosen and the pieces are being evaluated.
 
@@ -1121,6 +1147,19 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 this document always describes the current version; this log is the
 history of how it got there.
 
+### Documentation audit — 2026-12-23 (no version bump)
+
+- **What/how:** every `.md` file in the repo reviewed against the
+  current Omnius cornerstones (modularity, interconnectivity,
+  flexibility, stated 2026-12-23), family roster, and status.
+  README gained a current-release line (v0.21.4, Latest 2026-12-22)
+  and a Part of Omnius section; this file's commitments section,
+  honest list, and pipeline status date were brought current;
+  VISION, REQUIREMENTS, design overview, and the portable-format
+  spec gained cornerstone/roster/planned-protocol notes. The
+  v0.21.1 entry's family list was corrected to the current public
+  roster. No code changed; release history otherwise intact.
+
 ### v0.21.4 — 2026-12-22
 
 - Fixed false "Version mismatch" banner: the page's baked-in version
@@ -1183,7 +1222,7 @@ history of how it got there.
   16/32 PNG, multi-size ICO, Apple touch 180, 192/512 PNG, plus
   embedded data-URI fallbacks so the mark survives updates from
   older updaters. **Why:** one family, one frame — Persona,
-  Freeport, Gather, Beatstorm, Emberstorm, and Kaethera share
+  Freeport, Gather, Beatstorm, and Tephra share
   the hypercube and eye, each with its own glyph and accent, so
   the tab bar reads as one universe. SFW mode stays discreet:
   header, tab title, footer, and logo alt text read "Persona".

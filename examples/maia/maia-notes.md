@@ -1,6 +1,6 @@
 # Maia — example character notes
 
-Maia is the fictional example character bundled with the studio so new
+Maia is the fictional example character bundled with Persona so new
 users can experiment immediately. She is 28, an illustrator, and entirely
 made up — any resemblance to a real person is coincidence.
 
