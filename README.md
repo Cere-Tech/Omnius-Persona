@@ -71,13 +71,21 @@ character who is always clearly labeled as AI and SFW in public.
 - **Adult/SFW mode switch:** starts in adult mode (it is an adult-focused
   prototype). Press **Alt+S**, the backtick key **`` ` ``**, or the button
   to switch instantly to SFW. Returning to adult requires a PIN
-  (default `2468` — change it in `config.json`).
+  (the default PIN is not published in these docs — it ships in a
+  private `SECURITY-PIN.txt` file inside the download; change it
+  immediately in `config.json`, under `adult_pin`. If your copy
+  predates that file, your current PIN is the `adult_pin` value in
+  your own `config.json` — change it immediately either way).
 - SFW mode is enforced by the local server, not just hidden in the page:
   adult gallery items are filtered out, adult image files return 403,
   explicit prompt terms are blocked, and SFW generations get a
   fully-clothed prompt suffix plus a stronger negative prompt.
 - Age-ambiguous terms are blocked in both modes. Characters are fictional
   adults, 21+.
+
+## Age boundaries and terms
+
+Persona is a generation tool, so its adult side sits on the strictest floor: generating characters or adult content is **21+**, and every character is a fictional adult aged 21 or older. Merely viewing or importing non-generated adult material is **18+**. SFW/general use is general use. Omnius-wide, the floors are: **AI generation is 21+**; **non-generated adult material is 18+**; and **general/SFW use has no Omnius age floor** (any age, subject to the law and any service-specific floor in the canonical terms). The canonical Terms of Service and Privacy Policy live in [Omnius Legal](https://github.com/Cere-Tech/Omnius-Legal) — if this document and Legal ever disagree, Legal wins.
 
 ## The companion pipeline (roadmap)
 
@@ -144,7 +152,10 @@ Rules that matter:
 Edit `config.json` and replace
 `PUT_YOUR_CHECKPOINT_FILENAME_HERE.safetensors` with the exact filename,
 for example `"lustify-v9.safetensors"` (use your actual downloaded name).
-Also change `adult_pin`.
+Also change `adult_pin` from the default PIN (see the private
+`SECURITY-PIN.txt` inside your download) to a PIN only you know —
+do this before first use, and delete or safely store that file
+afterwards. Never publish your PIN.
 
 ### 4. Start ComfyUI in low-VRAM mode
 
@@ -953,7 +964,7 @@ to keeper folder**, or use **Copy to keepers** on a single image. Files are
 *copied* with readable names (`CharacterName_<id>.png`, numbered if a name
 is taken) — originals stay in the gallery, untouched. Point the folder
 somewhere backed up (Documents, a synced folder, a second drive) so keepers
-survive this laptop. In SFW mode, NSFW-flagged images cannot be copied.
+survive this machine. In SFW mode, NSFW-flagged images cannot be copied.
 
 **Continuous candidates.** The **Candidates** dropdown in Generate gains
 **Continuous (until stopped)** below 12. It generates one image at a time
@@ -977,7 +988,7 @@ Admin now has a **Local | Remote** engine toggle. Nothing else about the
 studio changes: same characters, gallery, presets, and buttons — only the
 address generation jobs are sent to changes.
 
-- **Local** is exactly the old behavior: this laptop's ComfyUI at
+- **Local** is exactly the old behavior: your own machine's ComfyUI at
   `http://127.0.0.1:8188`, with Launch/Stop/Restart buttons working.
 - **Remote** points every job (generate, identity, blend, refine, detail,
   upscale, Edit region/inpaint) and every engine status check at the

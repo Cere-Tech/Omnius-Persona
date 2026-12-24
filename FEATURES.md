@@ -100,7 +100,11 @@ typing an adult image's direct address returns "not allowed." New
 images generated in SFW mode are forced fully-clothed, explicit words
 are blocked, and adult images can't be used as references, exported, or
 copied to the keeper folder. Switching *back* to adult mode requires a
-PIN (default `2468` — change it; it's stored in `config.json`).
+PIN. The default PIN is not published in these docs — it ships in a
+private `SECURITY-PIN.txt` file inside the download; change it
+immediately (it's stored as `adult_pin` in `config.json`). If your
+copy predates that file, your current PIN is the `adult_pin` value
+in your own `config.json` — change it immediately either way.
 Separately, in **both** modes, anything suggesting a minor or an
 age-ambiguous character is blocked outright. Characters are fictional
 adults, 21+, full stop.
@@ -1147,6 +1151,19 @@ Newest first. Each entry: **what** changed, **how** it works, **why**
 this document always describes the current version; this log is the
 history of how it got there.
 
+### Documentation audit round 2 — 2026-12-23 (no version bump)
+
+- **What/how:** the default PIN value was removed from all public
+  documentation (README and this file). From the next release zip,
+  the default PIN ships only in a private `SECURITY-PIN.txt` file
+  inside the download; existing installs can read their current
+  PIN from `adult_pin` in their own `config.json`. Either way,
+  change it immediately. Age boundaries were also stated plainly
+  in the README: AI generation 21+, non-generated adult material
+  18+, general/SFW use any age, with Omnius Legal canonical.
+- **Why:** a published default PIN protects nobody; the SFW switch
+  is only as strong as a PIN only its owner knows.
+
 ### Documentation audit — 2026-12-23 (no version bump)
 
 - **What/how:** every `.md` file in the repo reviewed against the
@@ -1771,7 +1788,7 @@ history of how it got there.
 ### v0.19.5 — 2026-12-18
 - **What/how:** A **Local Enabled / Remote Enabled** button in the
   header, just left of the SFW switch, flips the image engine between
-  this laptop and the rented box from any tab. It uses the same save
+  your own machine and the rented box from any tab. It uses the same save
   path as the Admin toggle, so header button, Admin buttons, cost
   ticker, and header engine status always stay in sync. Switching
   *to* Remote (from the header or Admin) asks first with a billing
